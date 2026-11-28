@@ -2,10 +2,14 @@
 # Benchmark: rnkf vs reference nkf 2.1.5 (nkf/nkf.exe) on fixed corpora.
 # Primary: rnkf_ms (median wall ms of the sjis->utf8 conversion).
 # Secondary: nkf_ms (reference, informational), peak RSS for both.
+#
+# Timing is measured with python subprocess (process launch overhead ~10 ms, identical
+# for both binaries). PowerShell Start-Process costs ~1.0 s per launch, which would
+# swamp the measurement, so it is used only for exact PeakWorkingSet64 in a separate run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-cargo build -q 2>&1 | tail -3
+cargo build -q --release 2>&1 | tail -3
 
 # Deterministic corpora (rebuilt every run; cheap).
 python - <<'EOF'
@@ -18,29 +22,35 @@ open('.auto/bench_crlf.tmp','wb').write(('こんにちは世界\r\n'*20000).enco
 open('.auto/bench_jis.tmp','wb').write(('日本語のテキスト\n'*20000).encode('iso2022_jp'))
 EOF
 
-# median of 3: "wall_ms peakrss_bytes" via PowerShell Start-Process.
-measure() {
-  local bin="$1"; shift
-  local args="$*"
+# median wall ms over `runs` executions; output discarded, no polling during the run.
+bench_time() {
+  python - "$@" <<'PY'
+import subprocess, time, statistics, sys
+runs = 5
+times = []
+for _ in range(runs):
+    t = time.perf_counter()
+    subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL)
+    times.append((time.perf_counter() - t) * 1000)
+print(round(statistics.median(times), 2))
+PY
+}
+
+# exact peak working set, one run, PowerShell polling (does not affect the timing runs)
+bench_peakrss() {
   powershell.exe -NoProfile -Command "
-    \$bins=@(); \$rsss=@()
-    for(\$i=0;\$i -lt 3;\$i++){
-      \$sw=[Diagnostics.Stopwatch]::StartNew()
-      \$p=Start-Process -FilePath '$bin' -ArgumentList '$args' -NoNewWindow -Wait -PassThru
-      \$sw.Stop()
-      if(-not \$p){exit 1}
-      \$bins+=\$sw.Elapsed.TotalMilliseconds
-      # PeakWorkingSet64 needs a moment after exit; poll before reading.
-      Start-Sleep -Milliseconds 50
-      \$rsss+=\$p.PeakWorkingSet64
-    }
-    \$bins.sort()
-    Write-Output ('{0} {1}' -f [math]::Round(\$bins[1],2), ([int](\$rsss | Measure-Object -Maximum).Maximum))
+    \$p = Start-Process -FilePath '$1' -ArgumentList '$2' -NoNewWindow -PassThru -RedirectStandardOutput 'NUL'
+    \$max = 0
+    while (-not \$p.HasExited) { \$p.Refresh(); if (\$p.PeakWorkingSet64 -gt \$max) { \$max = \$p.PeakWorkingSet64 }; Start-Sleep -Milliseconds 2 }
+    \$p.WaitForExit()
+    Write-Output \$max
   " 2>/dev/null | tail -1
 }
 
-read rnkf_ms rnkf_rss <<< "$(measure ./target/debug/rnkf --to=utf8 .auto/bench_sjis.tmp)"
-read nkf_ms nkf_rss <<< "$(measure ./nkf/nkf.exe -w .auto/bench_sjis.tmp)"
+rnkf_ms=$(bench_time ./target/release/rnkf --to=utf8 .auto/bench_sjis.tmp)
+nkf_ms=$(bench_time ./nkf/nkf.exe -w .auto/bench_sjis.tmp)
+rnkf_rss=$(bench_peakrss ./target/release/rnkf '--to=utf8 .auto/bench_sjis.tmp')
+nkf_rss=$(bench_peakrss ./nkf/nkf.exe '-w .auto/bench_sjis.tmp')
 
 echo "METRIC rnkf_ms=$rnkf_ms"
 echo "METRIC nkf_ms=$nkf_ms"
