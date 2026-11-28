@@ -17,6 +17,5 @@ fn main() -> Result<()> {
     process(&config)?;
 
     info!("rnkf process completed successfully.");
-    println!("rnkf process completed.");
     Ok(())
 }

@@ -4,3 +4,4 @@ output.txt
 token.txt
 nkf/*.exe
 nkf/*.o
+.auto/*.tmp

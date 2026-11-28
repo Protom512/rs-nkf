@@ -3,12 +3,40 @@ use crate::NkfError; // Args is resolved via crate::Args directly in from_args
 use encoding_rs::Encoding;
 use std::path::PathBuf; // Assuming NkfError will have a variant for invalid encoding names
 
+/// Output line-ending mode, like nkf's -Lu / -Lw / -Lm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineBreak {
+    LF,
+    CRLF,
+    CR,
+}
+
+impl LineBreak {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.to_lowercase().as_str() {
+            "lf" | "unix" => Some(LineBreak::LF),
+            "crlf" | "windows" => Some(LineBreak::CRLF),
+            "cr" | "mac" => Some(LineBreak::CR),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LineBreak::LF => "\n",
+            LineBreak::CRLF => "\r\n",
+            LineBreak::CR => "\r",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Config {
     pub from_encoding: Option<&'static Encoding>,
     pub to_encoding: &'static Encoding, // Output encoding, defaults to UTF-8 if not specified.
     pub test_error: bool,
     pub guess: bool,
+    pub line_break: Option<LineBreak>, // None: pass line endings through unchanged
 
     pub output_path: Option<PathBuf>,
     pub files: Vec<PathBuf>, // Renamed to 'files' for consistency with Args and lib.rs usage
@@ -32,6 +60,15 @@ impl Config {
             None => None, // Input encoding not specified; will be handled by auto-detection or other logic later.
         };
 
+        let line_break = match args.line_break {
+            Some(ref mode) => Some(
+                LineBreak::parse(mode).ok_or_else(|| {
+                    NkfError::Generic(format!("invalid line-break mode '{}'", mode))
+                })?,
+            ),
+            None => None,
+        };
+
         Ok(Config {
             from_encoding,
             to_encoding,
@@ -39,6 +76,7 @@ impl Config {
             files: args.files,
             test_error: args.test_error,
             guess: args.guess,
+            line_break,
         })
     }
 }
@@ -59,12 +97,46 @@ mod tests {
             output_path: None,
             files: vec![],
             guess: false,
+            line_break: None,
         };
         let config = Config::from_args(args).unwrap();
         assert_eq!(config.to_encoding.name(), UTF_8.name());
         assert!(config.from_encoding.is_none());
         assert!(!config.test_error);
         assert!(!config.guess);
+        assert!(config.line_break.is_none());
+    }
+
+    #[test]
+    fn test_from_args_line_break() {
+        for (name, expected) in [
+            ("lf", LineBreak::LF),
+            ("CRLF", LineBreak::CRLF),
+            ("cr", LineBreak::CR),
+        ] {
+            let config = Config::from_args(Args {
+                test_error: false,
+                to_encoding: None,
+                from_encoding: None,
+                output_path: None,
+                files: vec![],
+                guess: false,
+                line_break: Some(name.to_string()),
+            })
+            .unwrap();
+            assert_eq!(config.line_break, Some(expected));
+        }
+
+        assert!(Config::from_args(Args {
+            test_error: false,
+            to_encoding: None,
+            from_encoding: None,
+            output_path: None,
+            files: vec![],
+            guess: false,
+            line_break: Some("xyz".to_string()),
+        })
+        .is_err());
     }
 
     #[test]
@@ -76,6 +148,7 @@ mod tests {
             output_path: None,
             files: vec![],
             guess: true,
+            line_break: None,
         };
         let config = Config::from_args(args).unwrap();
         assert_eq!(config.to_encoding.name(), SHIFT_JIS.name());
@@ -92,6 +165,7 @@ mod tests {
             output_path: Some(PathBuf::from("output.txt")),
             files: vec![PathBuf::from("input.txt")],
             guess: false,
+            line_break: None,
         };
         let config = Config::from_args(args).unwrap();
         assert_eq!(config.output_path, Some(PathBuf::from("output.txt")));
@@ -107,6 +181,7 @@ mod tests {
             output_path: None,
             files: vec![],
             guess: false,
+            line_break: None,
         };
         let result = Config::from_args(args);
         assert!(matches!(result, Err(NkfError::InvalidEncodingName(_))));
@@ -121,6 +196,7 @@ mod tests {
             output_path: None,
             files: vec![],
             guess: false,
+            line_break: None,
         };
         let result = Config::from_args(args);
         assert!(matches!(result, Err(NkfError::InvalidEncodingName(_))));
