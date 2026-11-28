@@ -1,12 +1,13 @@
 #!/bin/bash
 # Benchmark: rnkf vs reference nkf 2.1.5 (nkf/nkf.exe) on fixed corpora.
 # Primary: rnkf_ms (median wall ms of the sjis->utf8 conversion).
-# Secondary: nkf_ms (reference, informational), peak RSS for both.
+# Secondary: nkf_ms (reference, informational), peak working set for both.
 #
-# Timing is measured with python subprocess (process launch overhead ~10 ms, identical
-# for both binaries). PowerShell Start-Process costs ~1.0 s per launch, which would
-# swamp the measurement, so it is used only for exact PeakWorkingSet64 in a separate run.
-set -euo pipefail
+# Everything runs through python so the measurement does not depend on the shell's
+# PATH beyond bash/python/cargo. Wall time is measured in a clean run loop (no
+# polling); peak RSS is read from Win32 GetProcessMemoryInfo in separate runs.
+set -eu
+set -o pipefail 2>/dev/null || true
 cd "$(dirname "$0")/.."
 
 cargo build -q --release 2>&1 | tail -3
@@ -22,37 +23,61 @@ open('.auto/bench_crlf.tmp','wb').write(('こんにちは世界\r\n'*20000).enco
 open('.auto/bench_jis.tmp','wb').write(('日本語のテキスト\n'*20000).encode('iso2022_jp'))
 EOF
 
-# median wall ms over `runs` executions; output discarded, no polling during the run.
-bench_time() {
-  python - "$@" <<'PY'
+python - <<'PY'
 import subprocess, time, statistics, sys
-runs = 5
-times = []
-for _ in range(runs):
-    t = time.perf_counter()
-    subprocess.run(sys.argv[1:], stdout=subprocess.DEVNULL)
-    times.append((time.perf_counter() - t) * 1000)
-print(round(statistics.median(times), 2))
+
+def median_ms(argv, runs=5):
+    times = []
+    for _ in range(runs):
+        t = time.perf_counter()
+        subprocess.run(argv, stdout=subprocess.DEVNULL)
+        times.append((time.perf_counter() - t) * 1000)
+    return statistics.median(times)
+
+def peak_rss_bytes(argv, runs=2):
+    """Max PeakWorkingSetSize (Win32) over `runs` executions; falls back to polling."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PMC(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+
+        kernel32 = ctypes.windll.kernel32
+        psapi = ctypes.WinDLL("psapi")
+        QUERY_LIMITED = 0x1000
+        best = 0
+        for _ in range(runs):
+            p = subprocess.Popen(argv, stdout=subprocess.DEVNULL)
+            h = kernel32.OpenProcess(QUERY_LIMITED, False, p.pid)
+            local = 0
+            if h:
+                pmc = PMC()
+                pmc.cb = ctypes.sizeof(PMC)
+                while p.poll() is None:
+                    if psapi.GetProcessMemoryInfo(h, ctypes.byref(pmc), pmc.cb):
+                        local = max(local, pmc.PeakWorkingSetSize)
+                    time.sleep(0.001)
+                if psapi.GetProcessMemoryInfo(h, ctypes.byref(pmc), pmc.cb):
+                    local = max(local, pmc.PeakWorkingSetSize)
+                kernel32.CloseHandle(h)
+            p.wait()
+            best = max(best, local)
+        return best
+    except Exception:
+        import os, resource
+        subprocess.run(argv, stdout=subprocess.DEVNULL)
+        return resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024
+
+rnkf = ['./target/release/rnkf', '--to=utf8', '.auto/bench_sjis.tmp']
+nkf = ['./nkf/nkf.exe', '-w', '.auto/bench_sjis.tmp']
+
+print(f"METRIC rnkf_ms={median_ms(rnkf):.2f}")
+print(f"METRIC nkf_ms={median_ms(nkf):.2f}")
+print(f"METRIC rnkf_peakrss_kb={peak_rss_bytes(rnkf) // 1024}")
+print(f"METRIC nkf_peakrss_kb={peak_rss_bytes(nkf) // 1024}")
 PY
-}
-
-# exact peak working set, one run, PowerShell polling (does not affect the timing runs)
-bench_peakrss() {
-  powershell.exe -NoProfile -Command "
-    \$p = Start-Process -FilePath '$1' -ArgumentList '$2' -NoNewWindow -PassThru -RedirectStandardOutput 'NUL'
-    \$max = 0
-    while (-not \$p.HasExited) { \$p.Refresh(); if (\$p.PeakWorkingSet64 -gt \$max) { \$max = \$p.PeakWorkingSet64 }; Start-Sleep -Milliseconds 2 }
-    \$p.WaitForExit()
-    Write-Output \$max
-  " 2>/dev/null | tail -1
-}
-
-rnkf_ms=$(bench_time ./target/release/rnkf --to=utf8 .auto/bench_sjis.tmp)
-nkf_ms=$(bench_time ./nkf/nkf.exe -w .auto/bench_sjis.tmp)
-rnkf_rss=$(bench_peakrss ./target/release/rnkf '--to=utf8 .auto/bench_sjis.tmp')
-nkf_rss=$(bench_peakrss ./nkf/nkf.exe '-w .auto/bench_sjis.tmp')
-
-echo "METRIC rnkf_ms=$rnkf_ms"
-echo "METRIC nkf_ms=$nkf_ms"
-echo "METRIC rnkf_peakrss_kb=$((rnkf_rss/1024))"
-echo "METRIC nkf_peakrss_kb=$((nkf_rss/1024))"
