@@ -10,6 +10,13 @@ set -eu
 set -o pipefail 2>/dev/null || true
 cd "$(dirname "$0")/.."
 
+# Diagnostic trace (harness runs this via `bash -c`; crashes gave no output). Removed
+# once the harness is known-good.
+exec 2>.auto/measure.trace
+set -x
+echo "trace cwd=$PWD bash=$0 path=$PATH" >&2
+echo "trace python=$(command -v python) cargo=$(command -v cargo) uname=$(uname -s)" >&2
+
 cargo build -q --release 2>&1 | tail -3
 
 # Deterministic corpora (rebuilt every run; cheap).
