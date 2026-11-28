@@ -2,7 +2,8 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum NkfError {
-    #[error("I/O error: {0}")] // Changed from IoError to Io for brevity, consistent with std::io::ErrorKind
+    #[error("I/O error: {0}")]
+    // Changed from IoError to Io for brevity, consistent with std::io::ErrorKind
     Io(#[from] std::io::Error), // Allows easy conversion from std::io::Error using `?`
     // Add more specific errors as needed
     #[error("A generic application error occurred: {0}")]
@@ -15,5 +16,5 @@ pub enum NkfError {
     ConsoleWriteError {
         output_encoding: String,
         original_error: String,
-    }
+    },
 }

@@ -1,6 +1,6 @@
+use crate::encoding::get_encoding_from_name as get_encoding_from_name_lib;
 use crate::NkfError; // Args is resolved via crate::Args directly in from_args
 use encoding_rs::Encoding;
-use crate::encoding::get_encoding_from_name as get_encoding_from_name_lib;
 use std::path::PathBuf; // Assuming NkfError will have a variant for invalid encoding names
 
 #[derive(Debug)]
@@ -12,12 +12,13 @@ pub struct Config {
 
     pub output_path: Option<PathBuf>,
     pub files: Vec<PathBuf>, // Renamed to 'files' for consistency with Args and lib.rs usage
-    // pub in_place: Option<Option<String>>, // For later tasks
-    // Add other fields as per detailed specification and future tasks
+                             // pub in_place: Option<Option<String>>, // For later tasks
+                             // Add other fields as per detailed specification and future tasks
 }
 
 impl Config {
-    pub fn from_args(args: crate::Args) -> Result<Self, NkfError> { // Use crate::Args to be explicit
+    pub fn from_args(args: crate::Args) -> Result<Self, NkfError> {
+        // Use crate::Args to be explicit
         let to_encoding_name = args.to_encoding.unwrap_or_else(|| "utf-8".to_string());
         let to_encoding = get_encoding_from_name_lib(&to_encoding_name)
             .ok_or(NkfError::InvalidEncodingName(to_encoding_name))?;
@@ -31,7 +32,7 @@ impl Config {
             None => None, // Input encoding not specified; will be handled by auto-detection or other logic later.
         };
 
-                Ok(Config {
+        Ok(Config {
             from_encoding,
             to_encoding,
             output_path: args.output_path,
@@ -46,10 +47,10 @@ impl Config {
 mod tests {
     use super::*;
     use crate::Args;
-    use std::path::PathBuf;
     use encoding_rs::{SHIFT_JIS, UTF_8};
+    use std::path::PathBuf;
 
-        #[test]
+    #[test]
     fn test_from_args_defaults() {
         let args = Args {
             test_error: false,
