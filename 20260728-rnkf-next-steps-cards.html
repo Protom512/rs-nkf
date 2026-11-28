@@ -1,0 +1,1173 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ブロッカー：ビルドとテストを緑に戻す / 次の開発サイクルの狙い / 変換パイプラインの設計判断</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Ubuntu+Sans:wght@400;500;700&family=Noto+Sans+JP:wght@400;500;700&family=Ubuntu+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style id="dc-document">
+/* HTML document design system */
+
+:root {
+  --mb-bg: #FAF9F6;
+  --mb-surface: #FFFFFF;
+  --mb-ink: #111110;
+  --mb-ink-body: #1A1A1A;
+  --mb-border: #111110;
+  --mb-muted: #595959;
+  --mb-faint: #A5A5A5;
+  --mb-link: #2990DA;
+  --mb-accent: #D63A2F;
+  --mb-font-sans: "Ubuntu Sans", "Noto Sans JP", sans-serif;
+  --mb-font-mono: "Ubuntu Mono", monospace;
+  --mb-border-w: 1.5px;
+  --mb-box-border-w: 3px;
+}
+
+* { box-sizing: border-box; }
+
+html {
+  background: var(--mb-bg);
+}
+
+body {
+  margin: 0;
+  background: var(--mb-bg);
+  color: var(--mb-ink-body);
+  font-family: var(--mb-font-sans);
+  font-size: 16px;
+  line-height: 1.9;
+  font-feature-settings: "palt";
+  -webkit-text-size-adjust: 100%;
+}
+
+/* ---- ページ骨格 ---------------------------------------------------- */
+
+.mb-page {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 40px 48px 64px;
+}
+
+.mb-hero {
+  max-width: 960px;
+}
+
+.mb-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 960px) 280px;
+  gap: 64px;
+  align-items: start;
+}
+
+.mb-main { min-width: 0; }
+
+aside.mb-glossary {
+  grid-column: 2;
+  position: sticky;
+  top: 24px;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  padding-left: 24px;
+  border-left: var(--mb-border-w) solid var(--mb-ink);
+}
+
+@media (max-width: 1399px) {
+  .mb-hero,
+  .mb-wrap {
+    max-width: 960px;
+    margin-inline: auto;
+  }
+
+  .mb-wrap { display: block; }
+
+  aside.mb-glossary {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    padding-left: 0;
+    border-left: none;
+    margin-top: 56px;
+    padding-top: 24px;
+    border-top: var(--mb-border-w) solid var(--mb-ink);
+  }
+}
+
+@media (max-width: 1000px) {
+  .mb-page { padding: 24px 20px 48px; }
+}
+
+/* ---- ヘッダー・フッター --------------------------------------------- */
+
+.mb-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 8px;
+}
+
+.mb-logo {
+  flex: none;
+  height: 30px;
+  margin-top: 4px;
+}
+
+.mb-footer {
+  margin-top: 64px;
+  font-size: 12px;
+  color: var(--mb-faint);
+}
+
+/* ---- 見出し --------------------------------------------------------- */
+
+h1, h2, h3, h4 {
+  color: var(--mb-ink);
+  font-weight: 700;
+  line-height: 1.45;
+  margin: 0;
+}
+
+h1 {
+  font-size: 28px;
+  border-left: 12px solid var(--mb-ink);
+  padding-left: 18px;
+}
+
+h2 {
+  font-size: 22px;
+  border-left: 10px solid var(--mb-ink);
+  padding-left: 14px;
+  margin: 56px 0 16px;
+}
+
+h3 {
+  font-size: 18px;
+  margin: 36px 0 12px;
+}
+
+.mb-lede {
+  margin: 16px 0 0;
+  font-size: 16.5px;
+}
+
+.mb-meta-line {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--mb-muted);
+}
+
+/* ---- 本文要素 -------------------------------------------------------- */
+
+p { margin: 12px 0; }
+
+a {
+  color: var(--mb-link);
+  text-decoration: none;
+}
+
+a:hover { text-decoration: underline; }
+
+strong { color: var(--mb-ink); }
+
+em {
+  font-style: normal;
+  color: var(--mb-accent);
+  font-weight: 700;
+}
+
+ul, ol { padding-left: 1.6em; margin: 12px 0; }
+
+ul { list-style: none; }
+
+ul > li { position: relative; }
+
+ul > li::before {
+  content: "";
+  position: absolute;
+  left: -1.15em;
+  top: 0.85em;
+  width: 0.42em;
+  height: 0.42em;
+  border-radius: 50%;
+  background: var(--mb-ink);
+}
+
+ul ul > li::before {
+  width: 0.3em;
+  height: 0.3em;
+  top: 0.9em;
+  background: var(--mb-muted);
+}
+
+hr {
+  border: none;
+  border-top: var(--mb-border-w) solid var(--mb-ink);
+  margin: 40px 0;
+}
+
+/* ---- カード ---------------------------------------------------------- */
+
+.mb-card {
+  background: var(--mb-surface);
+  border: var(--mb-box-border-w) solid var(--mb-border);
+  padding: 20px 24px;
+  margin: 20px 0;
+}
+
+.mb-card > :first-child { margin-top: 0; }
+.mb-card > :last-child { margin-bottom: 0; }
+
+.mb-card-title {
+  text-align: center;
+  font-weight: 700;
+  font-size: 17px;
+  color: var(--mb-ink);
+  border-bottom: var(--mb-border-w) solid var(--mb-border);
+  margin: -20px -24px 16px;
+  padding: 12px 24px;
+}
+
+/* .mb-card > :first-child の margin-top: 0 に負けないよう帯の食い込みを明示する */
+.mb-card > .mb-card-title:first-child { margin-top: -20px; }
+
+.mb-card-label {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--mb-ink);
+  margin: 0 0 8px;
+}
+
+.mb-grid-2, .mb-grid-3 {
+  display: grid;
+  gap: 20px;
+  align-items: stretch;
+  margin: 20px 0;
+}
+
+.mb-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mb-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.mb-grid-2 > .mb-card, .mb-grid-3 > .mb-card { margin: 0; }
+
+@media (max-width: 1000px) {
+  .mb-grid-2, .mb-grid-3 { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- 要約ボックス ----------------------------------------------------- */
+
+.mb-summary {
+  background: var(--mb-surface);
+  border: var(--mb-box-border-w) solid var(--mb-border);
+  padding: 20px 24px;
+  margin: 24px 0;
+}
+
+.mb-summary::before {
+  content: "要点";
+  display: block;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--mb-ink);
+  margin-bottom: 8px;
+}
+
+.mb-summary > :last-child { margin-bottom: 0; }
+
+/* ---- 目次 ------------------------------------------------------------ */
+
+nav.mb-toc {
+  background: var(--mb-surface);
+  border: var(--mb-box-border-w) solid var(--mb-border);
+  padding: 16px 24px;
+  margin: 24px 0;
+}
+
+nav.mb-toc ol {
+  list-style: none;
+  counter-reset: toc;
+  margin: 0;
+  padding: 0;
+}
+
+nav.mb-toc > ol > li { counter-increment: toc; }
+
+nav.mb-toc > ol > li::before {
+  content: counter(toc, decimal-leading-zero);
+  color: var(--mb-muted);
+  margin-right: 0.8em;
+}
+
+nav.mb-toc ol ol { padding-left: 2.6em; }
+
+nav.mb-toc a { color: var(--mb-ink-body); }
+nav.mb-toc a:hover { color: var(--mb-link); }
+
+/* ---- チップ（枠付きの小ラベル） --------------------------------------- */
+
+.mb-chip {
+  display: inline-block;
+  border: var(--mb-box-border-w) solid var(--mb-border);
+  padding: 0 0.6em;
+  font-size: 14px;
+  line-height: 1.7;
+  background: var(--mb-surface);
+  color: var(--mb-ink);
+  margin: 2px 2px;
+}
+
+/* ---- 引用 ------------------------------------------------------------ */
+
+blockquote.mb-quote {
+  background: var(--mb-surface);
+  border: var(--mb-box-border-w) solid var(--mb-border);
+  padding: 20px 28px;
+  margin: 24px 0;
+}
+
+blockquote.mb-quote::before {
+  content: "";
+  display: block;
+  width: 26px;
+  height: 20px;
+  margin-bottom: 8px;
+  background: var(--mb-ink);
+  -webkit-mask: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 20"><path d="M0 20V11C0 5 3 1 9 0l1 3c-3 1-5 3-5 6h6v11H0zm15 0V11c0-6 3-10 9-11l1 3c-3 1-5 3-5 6h6v11H15z"/></svg>') no-repeat center / contain;
+  mask: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 20"><path d="M0 20V11C0 5 3 1 9 0l1 3c-3 1-5 3-5 6h6v11H0zm15 0V11c0-6 3-10 9-11l1 3c-3 1-5 3-5 6h6v11H15z"/></svg>') no-repeat center / contain;
+}
+
+blockquote.mb-quote .mb-quote-original {
+  margin: 0 0 14px;
+}
+
+blockquote.mb-quote .mb-quote-ja {
+  border-top: var(--mb-border-w) solid var(--mb-ink);
+  padding-top: 14px;
+  margin: 0;
+}
+
+blockquote.mb-quote .mb-quote-source {
+  font-size: 13px;
+  margin: 12px 0 0;
+}
+
+/* ---- 用語リスト・表 ----------------------------------------------------- */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 16px 0;
+  background: var(--mb-surface);
+  font-size: 14.5px;
+  line-height: 1.7;
+  border-top: var(--mb-border-w) solid var(--mb-ink);
+  border-bottom: var(--mb-border-w) solid var(--mb-ink);
+}
+
+th, td {
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+
+th {
+  color: var(--mb-ink);
+  background: var(--mb-surface);
+}
+
+thead th, tbody:first-child > tr:first-child > th {
+  border-bottom: var(--mb-border-w) solid var(--mb-ink);
+}
+
+/* 行見出しのラベル列。折り返しを禁止し、残り幅を本文列へ譲る */
+th.mb-rowlabel, td.mb-rowlabel { white-space: nowrap; }
+
+aside.mb-glossary h2 {
+  border-left: none;
+  padding-left: 0;
+  font-size: 16px;
+  margin: 0 0 12px;
+}
+
+aside.mb-glossary dl { margin: 0; }
+
+aside.mb-glossary dt {
+  margin: 0;
+  padding-top: 10px;
+  border-top: var(--mb-border-w) solid var(--mb-ink);
+  color: var(--mb-ink);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+aside.mb-glossary dd {
+  margin: 3px 0 12px;
+  color: var(--mb-muted);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+/* ---- コード・等幅 ------------------------------------------------------ */
+
+code, kbd, samp {
+  font-family: var(--mb-font-mono);
+  font-size: 0.92em;
+}
+
+p code, li code, td code {
+  background: #F1EFE9;
+  padding: 0.08em 0.35em;
+}
+
+pre {
+  background: var(--mb-surface);
+  border: var(--mb-box-border-w) solid var(--mb-border);
+  padding: 16px 20px;
+  overflow-x: auto;
+  line-height: 1.6;
+  margin: 20px 0;
+}
+
+pre code {
+  background: none;
+  padding: 0;
+  font-size: 13.5px;
+}
+
+/* ---- シンタックスハイライト（Highlight.js） ----------------------------- */
+
+pre code.hljs {
+  display: block;
+  overflow-x: auto;
+  color: var(--mb-ink-body);
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote,
+.hljs-meta,
+.hljs-doctag {
+  color: var(--mb-muted);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-selector-id,
+.hljs-built_in,
+.hljs-type {
+  color: var(--mb-link);
+  font-weight: 700;
+}
+
+.hljs-string,
+.hljs-attr,
+.hljs-literal,
+.hljs-number,
+.hljs-regexp {
+  color: var(--mb-accent);
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-title.class_,
+.hljs-section,
+.hljs-name,
+.hljs-selector-class {
+  color: var(--mb-ink);
+  font-weight: 700;
+}
+
+.hljs-variable,
+.hljs-property,
+.hljs-params,
+.hljs-symbol,
+.hljs-bullet {
+  color: var(--mb-ink-body);
+}
+
+/* ---- 図 ---------------------------------------------------------------- */
+
+figure.mb-figure {
+  margin: 24px 0;
+  text-align: center;
+}
+
+figure.mb-figure svg { max-width: 100%; height: auto; }
+
+figure.mb-figure img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+figure.mb-figure figcaption {
+  font-size: 13px;
+  color: var(--mb-muted);
+  margin-top: 8px;
+  text-align: center;
+}
+
+.mb-figure-frame {
+  background: var(--mb-surface);
+  border: var(--mb-box-border-w) solid var(--mb-border);
+  padding: 24px;
+}
+
+/* ---- 読みやすい差分（GitHub風。緑・赤の淡背景は差分部品に限る機能色） --------- */
+
+pre.mb-diff {
+  padding: 12px 0;
+  /* span間の改行テキストノードが空行にならないよう、行スパン側だけ pre にする */
+  white-space: normal;
+}
+
+pre.mb-diff .add, pre.mb-diff .del, pre.mb-diff .ctx {
+  display: block;
+  white-space: pre;
+  padding: 1px 20px 1px 8px;
+}
+
+pre.mb-diff .add::before,
+pre.mb-diff .del::before,
+pre.mb-diff .ctx::before {
+  display: inline-block;
+  width: 1.4em;
+  color: var(--mb-muted);
+}
+
+pre.mb-diff .add {
+  background: #E6FFEC;
+}
+
+pre.mb-diff .add::before {
+  content: "+";
+  color: #1A7F37;
+}
+
+pre.mb-diff .del {
+  background: #FFEBE9;
+}
+
+pre.mb-diff .del::before {
+  content: "-";
+  color: #CF222E;
+}
+
+pre.mb-diff .ctx::before { content: " "; }
+
+/* ---- 印刷 --------------------------------------------------------------- */
+
+@media print {
+  @page { size: A4; margin: 15mm; }
+
+  html, body {
+    font-size: 10.5pt;
+    line-height: 1.55;
+    background: #FFFFFF;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .mb-page { max-width: none; padding: 0; }
+
+  .mb-wrap { display: block; }
+
+  aside.mb-glossary {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    padding-left: 0;
+    border-left: none;
+    margin-top: 24px;
+    padding-top: 16px;
+    border-top: 2px solid #000;
+    break-before: page;
+    page-break-before: always;
+  }
+
+  h1, h2, h3, h4 { break-after: avoid; page-break-after: avoid; }
+
+  .mb-card, .mb-summary, blockquote.mb-quote, figure.mb-figure,
+  nav.mb-toc, table, tr, pre, .mb-lede {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .mb-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  a { color: #000; text-decoration: none; }
+  a[href^="http"]::after {
+    content: " (" attr(href) ")";
+    font-size: 0.85em;
+    word-break: break-all;
+  }
+}
+
+/* ---- 数式コピー --------------------------------------------------------- */
+
+.mb-math-block {
+  position: relative;
+  margin: 20px 0;
+}
+
+.mb-math-copy {
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 1px 8px;
+  background: var(--mb-surface);
+  color: var(--mb-ink);
+  border: var(--mb-box-border-w) solid var(--mb-border);
+  cursor: pointer;
+}
+
+.mb-math-copy:hover { background: var(--mb-ink); color: var(--mb-surface); }
+
+.mb-math-block > .mb-math-copy {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+}
+
+.mb-math-inline > .mb-math-copy {
+  display: none;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+
+.mb-math-inline:hover > .mb-math-copy,
+.mb-math-inline:focus-within > .mb-math-copy {
+  display: inline-block;
+}
+
+@media print {
+  .mb-math-copy { display: none; }
+}
+
+</style>
+<style id="dc-cards">
+.dc-page { max-width: 880px; }
+.dc-page [hidden] { display: none !important; }
+
+.dc-header { margin-bottom: 24px; }
+.dc-header h1 { margin: 0 0 4px; font-size: 26px; line-height: 1.5; color: var(--mb-ink); }
+.dc-header p { margin: 0; color: var(--mb-muted); font-size: 14px; }
+.dc-header .dc-theme-position { margin: 0 0 4px; font-size: 13px; }
+
+.dc-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; padding: 0; list-style: none; }
+
+.dc-button, .dc-nav-button {
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--mb-ink);
+  background: var(--mb-surface);
+  border: var(--mb-border-w) solid var(--mb-border);
+  border-radius: 0;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+.dc-button:disabled { color: var(--mb-faint); border-color: var(--mb-faint); cursor: default; }
+.dc-button-primary, .dc-nav-button[aria-current="true"] { background: var(--mb-ink); color: var(--mb-surface); }
+.dc-button-primary:disabled { background: var(--mb-surface); }
+.dc-button:focus-visible, .dc-nav-button:focus-visible, .dc-input:focus-visible, .dc-radio:focus-visible {
+  outline: 2px solid var(--mb-link);
+  outline-offset: 2px;
+}
+
+.dc-nav-button { min-width: 44px; padding: 4px 10px; text-align: center; }
+.dc-nav-button[data-state="answered"]::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; vertical-align: middle; background: currentColor; }
+
+.dc-card { margin: 0 0 20px; padding: 24px 28px; }
+.dc-card-meta { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 16px; font-size: 13px; color: var(--mb-muted); }
+.dc-section-label { font-weight: 700; font-size: 14px; color: var(--mb-ink); margin: 20px 0 6px; }
+.dc-context p { margin: 0 0 8px; }
+.dc-card .mb-figure { margin: 16px 0; }
+.dc-card .mb-figure-frame svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+.dc-question { font-size: 20px; line-height: 1.6; color: var(--mb-ink); margin: 28px 0 12px; }
+
+.dc-options { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; }
+.dc-option { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: start; padding: 10px 14px; background: var(--mb-surface); border: var(--mb-border-w) solid var(--mb-border); cursor: pointer; }
+.dc-option:has(.dc-radio:checked) { outline: 2px solid var(--mb-ink); outline-offset: -1px; }
+.dc-radio { margin: 6px 0 0; accent-color: var(--mb-ink); width: 16px; height: 16px; }
+.dc-option-label { font-weight: 700; color: var(--mb-ink); }
+.dc-option-consequence { grid-column: 2; font-size: 14px; color: var(--mb-ink-body); }
+.dc-recommended { display: inline-block; margin-left: 8px; padding: 0 6px; font-size: 12px; font-weight: 700; line-height: 1.6; color: var(--mb-surface); background: var(--mb-ink); vertical-align: 2px; }
+.dc-recommendation { margin: 12px 0 0; font-size: 14px; }
+
+.dc-input { display: block; width: 100%; min-height: 4.5em; field-sizing: content; font: inherit; font-size: 15px; line-height: 1.7; color: var(--mb-ink-body); background: var(--mb-surface); border: var(--mb-border-w) solid var(--mb-border); border-radius: 0; padding: 8px 12px; resize: vertical; }
+
+.dc-pager, .dc-footer-row, .dc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.dc-pager { justify-content: space-between; margin: 0 0 24px; }
+.dc-pager-position { font-size: 14px; color: var(--mb-muted); }
+.dc-footer { border-top: var(--mb-border-w) solid var(--mb-border); padding-top: 16px; }
+.dc-footer-row { justify-content: space-between; }
+.dc-count { margin: 0; font-size: 14px; }
+.dc-feedback { margin: 12px 0 0; font-size: 14px; }
+.dc-error { font-weight: 700; color: var(--mb-ink); }
+.dc-manual { margin-top: 12px; padding: 16px; background: var(--mb-surface); border: var(--mb-border-w) solid var(--mb-border); }
+.dc-manual h3 { margin: 0 0 4px; font-size: 15px; }
+.dc-manual .dc-button { margin-top: 8px; }
+
+@media (max-width: 640px) {
+  .dc-page { padding: 24px 16px 48px; }
+  .dc-card { padding: 18px 16px; }
+}
+
+</style>
+</head>
+<body>
+<main class="mb-page dc-page" id="dc-app"></main>
+<noscript>回答の入力とコピーにはJavaScriptが必要です。</noscript>
+<script type="application/json" id="dc-data">{"schemaVersion":1,"themes":[{"id":"unblock","name":"ブロッカー：ビルドとテストを緑に戻す","description":"現在のコードはコンパイルが通らず、テストも実行できません。次の作業はすべてこれの後になります。","cards":[{"id":"B1","title":"壊れている 3 箇所をどう扱いますか？","context":["`cargo test` は現在コンパイルエラーで失敗します。原因は 3 つです。(1) `src/guess.rs` の ISO-2022-JP 判別テストが `b\"\\x1b$B\\x_F\\x_9\\x_H\\x1b(B\"` というバイト列を使っており、`\\x_` は Rust の数値エスケープとして無効です。本来の ISO-2022-JP の「日本語」は `ESC $ B` の後に 2 バイト文字（例: JIS X 0208 の区点コード）が続く形式なので、バイト列自体を正しい値に書き直す必要があります。(2) `src/lib.rs` の process テストが `Config { ... }` を作るときに `guess` フィールドを渡していませんが、`Config` 構造体には `guess: bool` が追加されており、初期化エラーになります。(3) 同じテスト内に未使用の `use std::path::PathBuf` があります。","(2)(3) は 1 行の修正で直ります。(1) はテストの意図（「ISO-2022-JP のバイト列を正しく判別できる」）を保ったまま、正しいバイト列に書き換えるか、テスト自体を一時停止にするかの選択があります。テストを無効化すると、エンコーディング判別の検証手段が 1 つ減ります。"],"options":[{"id":"fix","label":"3 つとも修正する（バイト列も正しい ISO-2022-JP に書き換える）","consequence":"`cargo test` が緑になり、判別ロジックの検証手段も残ります。作業は 15 分程度です。"},{"id":"minimal","label":"(2)(3) だけ直し、guess のテストは `#[ignore]` で一時停止にする","consequence":"ビルドは通りますが、ISO-2022-JP の判別が合っているか検証できません。後で戻す負債が残ります。"}],"recommendation":{"option":"fix","reason":"(1) も実質 1 行の書き換えで直せ、判別テストを残せるためです。"}},{"id":"B2","title":"この修正をコミットしますか？","context":["git の履歴を確認したところ、リポジトリには HEAD がありません（コミットが 1 つも作られていません）。`src/` のコード、README、タスク一覧の .gemini/ ディレクトリ、nkf/ の参考ソースすべてが未追跡または未コミットの状態で、変更を元に戻す手段がありません。","テスト修正のような小さな変更でも、ベースとなるコミットがないため、差分の比較もロールバックもできません。"],"options":[{"id":"commit-first","label":"現在の状態をまず 1 件のコミットにし、その後にテスト修正を別コミットする","consequence":"以降の作業はすべて比較・巻き戻し可能になります。.gitignore は `/target` のみなので、output.txt（2.4 MB）や nkf/ 内のバイナリ（*.exe、*.o）を含めるかどうかも決める必要があります。"},{"id":"no-commit","label":"コミットせず作業を続ける","consequence":"誤った編集を元に戻せなくなります。nkf/ の参考ソースや大きな output.txt をリポジトリに残す判断も先送りされます。"}],"recommendation":{"option":"commit-first","reason":"コミットがない状態では、以降のすべての変更が危険だからです。.gitignore に output.txt と nkf/*.exe, *.o を追加してから初期コミットを作るのが安全です。"}}]},{"id":"scope","name":"次の開発サイクルの狙い","description":"ブロッカー解除後、どの機能を一番に実装するかを決めます。README はすでに全機能が完成したように書かれていますが、実際はまだ変換が動きません。","cards":[{"id":"S1","title":"次のサイクルではどの経路を動かしますか？","context":["タスク一覧（.gemini/tasks.md）はフェーズ 0〜10 の順次計画です。完了済みはフェーズ 0〜2.1（プロジェクト設定、CLI、エラー、Config、エンコーディング名マッピング）までです。","現在の `process` 関数は、入力ファイルまたは標準入力を読み、`--guess` が指定されていれば判別結果を出力し、 それ以外の場合はバイト列をそのまま出力します。つまり「Shift_JIS ファイルを UTF-8 に変換する」というこのツールの本命の動作はまだ動きません。README と `rnkf --help` の使用例は、変換・MIME・改行変換などがすべて実装済みであるかのように書かれており、実態と食い違っています。","タスク一覧の次の項目はフェーズ 2.2〜2.3（デコード関数・エンコード関数）で、これがフェーズ 3 の process への組み込み、フェーズ 4 の自動判別との接続に続きます。MIME・改行・文字種変換（フェーズ 5〜8）はすべて、この基本変換フローの上に乗る機能です。"],"options":[{"id":"core","label":"本命経路を先に通す: decode/encode + process 組み込み + from 未指定時の guess フォールバック（タスク 2.2〜4.3）","consequence":"`rnkf --to utf8 sjis_file.txt` が実際に動くようになります。README の使用例が事実と一致し、後続のフェーズ 5〜8 はすべてパイプラインに機能を追加するだけの作業になります。"},{"id":"guess","label":"guess を先に完成させる: 判別ロジックのテストを充実させ、--guess の出力形式（改行コード表示など）も nkf に寄せる","consequence":"判別の品質が先に固まりますが、変換自体はまだ動かないため、ユーザーに見える進歩は「ファイルのエンコーディングが分かる」だけになります。"},{"id":"parity","label":"nkf のテスト套件（nkf/nkf_test.pl, test.pl）を Rust の統合テストとして移植してから、失敗するものから順に実装する","consequence":"互換性のゴールが客観的なテストになります。ただし移植自体に数日かかり、最初のサイクルの進みは遅くなります。"}],"recommendation":{"option":"core","reason":"README が約束している本命動作がまだ動かない状態が最大のリスクであり、フェーズ 5〜8 のすべてがこの経路に依存するためです。"}},{"id":"S2","title":"README と実装の食い違いをどう扱いますか？","context":["README には「Encoding Conversion」「MIME Support」「Line Ending Conversion」「Hiragana \u003c-> Katakana」などが Features として書かれ、使用例も `rnkf --to utf8 sjis_file.txt` などを正常に想定しています。しかし上記の通り、これらは未実装です。Crates.io のバッジもありますが、まだ公開されていません（Cargo.toml は version 0.1.0）。","未完成の機能を実装済みとして書くことは、試したユーザーの信頼を損ないます。一方で README を正直に削ると、プロジェクトの見栄えは弱くなります。"],"options":[{"id":"trim","label":"README を実装済みに縮める（未実装機能は Roadmap 節に移す）","consequence":"嘘がなくなり、Crates.io 公開前の状態とも一致します。作業は 30 分程度です。"},{"id":"keep","label":"現状のまま（機能実装後に自然に一致する）","consequence":"本命経路を S1 で実装すれば Features の大半は事実になりますが、MIME・改行・文字種変換が動くまでの間、README は誇張のままです。"}],"recommendation":{"option":"trim","reason":"「実装済み」と「予定」を分けておけば、以降のサイクルごとに Roadmap から Features へ移すだけで一致し続けるためです。"}}]},{"id":"pipeline","name":"変換パイプラインの設計判断","description":"本命経路を通すときに必要になる 2 つの仕様判断です。S1 で本命経路を選ぶ場合に限って発生します。","cards":[{"id":"P1","title":"複数ファイルを -O（単一出力ファイル）で変換したとき、出力はどうなりますか？","context":["`rnkf a.txt b.txt -O out.txt` のようなケースです。現在のコードはファイルごとに `fs::write` するため、最後のファイルの内容だけで out.txt が上書きされ、a.txt の内容は失われます。","元の nkf は複数ファイルを順に処理して 1 つの出力ストリームに連結します（標準出力への cat 相当）。タスク一覧のタスク 9.1 も「順次処理して連結して出力する」と書いており、改善履歴にも「nkf の挙動と異なる可能性があり今後の課題」と記録されています。","なお、現在の process は入力全体を `Vec\u003cu8>` に読み込んでから処理します（ストリーム処理ではない）。タスク 10.1 で巨大ファイルのストリーム化が予定されていますが、エンコーディング判別は全体を見てから決める必要があるので、連結方式と相性が良いです。"],"options":[{"id":"concat","label":"nkf と同じ: 全ファイルを処理して 1 つの出力に連結する","consequence":"nkf の drop-in replacement という目標と一致し、タスク 9.1 は実質完了になります。ファイル単位で別々のエンコーディングが混在しても、変換後は 1 つのストリームに混ざります。"},{"id":"per-file","label":"ファイルごとに出力名を決める（-O はテンプレート扱い）またはエラーにする","consequence":"nkf と挙動が違い、drop-in replacement ではなくなります。既存利用者のスクリプトが壊れます。"}],"recommendation":{"option":"concat","reason":"README が「drop-in replacement」を謳っており、タスク一覧も連結を想定しているためです。"}},{"id":"P2","title":"`--from` 未指定かつ判別が自信を持てないとき、どうしますか？","context":["`rnkf --to utf8 file.txt` のように入力エンコーディングが未指定のとき、まず guess で判定し、その結果でデコードするのが自然な流れです。現在の guess はバイトペアのスコアリングで最も高いエンコーディングを返し、ASCII のみなら UTF-8 にフォールバックします。","問題は、スコアが低い・複数のエンコーディングが競うときにどうするかです。nkf は `--guess` で結果を表示しつつ変換は進め、迷ったときは UTF-8 相当の扱いになります。エラーにすると、既存の nkf ユーザーの「とにかく変換する」使い方が壊れます。","タスク 2.5 で「変換不能文字のフォールバック」（`--fb-substitute` 等）が予定されており、判定の失敗処理と文字の変換不能処理は別々の問題です。"],"options":[{"id":"nkf-like","label":"判別結果を信頼して変換し、stderr に低自信の警告だけ出す（nkf 風）","consequence":"drop-in の挙動に近く、スクリプトから安全に使えます。誤判定時は不正な文字列が出力に混ざることがあります。"},{"id":"error","label":"自信度が閾値未満ならエラー終了させる","consequence":"誤変換を防ぎますが、nkf では成功する入力が失敗します。`--force` 系のオプション追加が必要になります。"},{"id":"utf8-default","label":"判別を信頼せず UTF-8 でデコードし、失敗したら代替文字で出力する","consequence":"UTF-8 入力が大半の現代的な利用では安全ですが、Shift_JIS ファイルが文字化けします。"}],"recommendation":{"option":"nkf-like","reason":"このプロジェクトの目標が nkf の drop-in replacement であり、nkf の実際の挙動に最も近いためです。自信度（confidence）は警告として残せます。"}}]}],"documentId":"30d3cda7-054c-46ba-a51d-18d8ccb059dc"}</script>
+<script type="application/json" id="dc-figures">{}</script>
+<script>
+(function (root) {
+  'use strict';
+
+  const schemaVersion = 1;
+  const answerVersion = 1;
+  const blank = () => ({ choice: null, note: '' });
+  const hasAnswer = answer => answer.choice !== null || Boolean(answer.note.trim());
+
+  function validateDocument(data) {
+    const object = (value, path) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(path + ' はオブジェクトにしてください。');
+    };
+    const string = (value, path) => {
+      if (typeof value !== 'string' || !value.trim()) throw new Error(path + ' は空でない文字列にしてください。');
+    };
+    const list = (value, path, visit) => {
+      if (!Array.isArray(value)) throw new Error(path + ' は配列にしてください。');
+      const ids = new Set();
+      value.forEach((item, index) => {
+        const at = path + '[' + index + ']';
+        object(item, at);
+        string(item.id, at + '.id');
+        if (ids.has(item.id)) throw new Error(at + '.id が重複しています。');
+        ids.add(item.id);
+        visit(item, at);
+      });
+    };
+    const figure = (value, at) => {
+      object(value, at);
+      if ((value.tikz === undefined) === (value.svg === undefined)) throw new Error(at + ' には tikz と svg のどちらか一つを指定してください。');
+      string(value.tikz ?? value.svg, at + (value.tikz === undefined ? '.svg' : '.tikz'));
+      string(value.caption, at + '.caption');
+    };
+    object(data, 'document');
+    if (data.schemaVersion !== schemaVersion) throw new Error('schemaVersion は ' + schemaVersion + ' にしてください。');
+    string(data.documentId, 'documentId');
+    list(data.themes, 'themes', (theme, at) => {
+      string(theme.name, at + '.name');
+      if (theme.description !== undefined && typeof theme.description !== 'string') throw new Error(at + '.description は文字列にしてください。');
+      list(theme.cards, at + '.cards', (card, at) => {
+        string(card.title, at + '.title');
+        if (!Array.isArray(card.context) || !card.context.length) throw new Error(at + '.context は空でない配列にしてください。');
+        card.context.forEach((paragraph, index) => string(paragraph, at + '.context[' + index + ']'));
+        if (card.figure !== undefined) figure(card.figure, at + '.figure');
+        list(card.options, at + '.options', (option, at) => {
+          string(option.label, at + '.label');
+          string(option.consequence, at + '.consequence');
+        });
+        if (card.recommendation !== undefined) {
+          object(card.recommendation, at + '.recommendation');
+          if (!card.options.some(option => option.id === card.recommendation.option)) throw new Error(at + '.recommendation.option は選択肢の id にしてください。');
+          string(card.recommendation.reason, at + '.recommendation.reason');
+        }
+      });
+    });
+    if (!data.themes.length) throw new Error('テーマを一つ以上指定してください。');
+    return data;
+  }
+
+  function validateAnswer(answer, card) {
+    if (!answer || typeof answer.note !== 'string' ||
+        !(answer.choice === null || card.options.some(option => option.id === answer.choice))) {
+      throw new Error('質問に対応しない回答です。');
+    }
+    return { choice: answer.choice, note: answer.note };
+  }
+
+  function formatAnswers(theme, getAnswer) {
+    const entries = theme.cards.flatMap(card => {
+      const answer = getAnswer(card.id);
+      if (!hasAnswer(answer)) return [];
+      const selected = card.options.find(option => option.id === answer.choice);
+      return [[card.id + '. ' + card.title,
+        selected ? '選択：' + selected.label : '',
+        answer.note.trim() ? '自由入力：' + answer.note : '',
+      ].filter(Boolean).join('\n')];
+    });
+    return entries.join('\n\n');
+  }
+
+  function createAnswers(data, io = {}) {
+    validateDocument(data);
+    const records = new Map();
+    const problems = new Set();
+    const prefix = themeId => 'd-cards:' + JSON.stringify([data.documentId, themeId]) + ':';
+    const key = (themeId, cardId) => prefix(themeId) + JSON.stringify(cardId);
+    const theme = id => {
+      const found = data.themes.find(theme => theme.id === id);
+      if (!found) throw new Error('テーマが見つかりません。');
+      return found;
+    };
+    const card = (themeId, id) => {
+      const found = theme(themeId).cards.find(card => card.id === id);
+      if (!found) throw new Error('質問が見つかりません。');
+      return found;
+    };
+    for (const theme of data.themes) for (const card of theme.cards) {
+      const id = key(theme.id, card.id);
+      let answer = blank();
+      let raw;
+      try { raw = io.read?.(id); } catch { problems.add('storage-unavailable'); }
+      if (raw != null) {
+        try {
+          const saved = JSON.parse(raw);
+          if (saved.schemaVersion !== answerVersion) throw new Error('保存形式が異なります。');
+          answer = validateAnswer(saved, card);
+        } catch { problems.add('restore-failed'); }
+      }
+      records.set(id, answer);
+    }
+    const get = (themeId, cardId) => {
+      card(themeId, cardId);
+      return { ...records.get(key(themeId, cardId)) };
+    };
+    async function copyText(text) {
+      if (!text) return { ok: false, text };
+      try {
+        if (!io.copy) throw new Error('コピー処理がありません。');
+        await io.copy(text);
+        return { ok: true, text };
+      } catch { return { ok: false, text }; }
+    }
+    const format = themeId => formatAnswers(theme(themeId), cardId => get(themeId, cardId));
+    return {
+      get,
+      update(themeId, cardId, value) {
+        const answer = validateAnswer(value, card(themeId, cardId));
+        const id = key(themeId, cardId);
+        records.set(id, answer);
+        try { io.write?.(id, JSON.stringify({ schemaVersion: answerVersion, ...answer })); }
+        catch { problems.add('save-failed'); }
+      },
+      clear(themeId) {
+        const current = theme(themeId);
+        const ids = new Set(current.cards.map(card => key(themeId, card.id)));
+        try { for (const id of io.keys?.() || []) if (id.startsWith(prefix(themeId))) ids.add(id); }
+        catch { problems.add('clear-failed'); }
+        for (const id of ids) {
+          if (records.has(id)) records.set(id, blank());
+          try { io.remove?.(id); } catch { problems.add('clear-failed'); }
+        }
+      },
+      count: themeId => theme(themeId).cards.filter(card => hasAnswer(get(themeId, card.id))).length,
+      format,
+      copy: themeId => copyText(format(themeId)),
+      formatAll() {
+        if (data.themes.length === 1) return format(data.themes[0].id);
+        return data.themes.map(theme => [theme, format(theme.id)]).filter(([, text]) => text)
+          .map(([theme, text]) => '【' + theme.name + '】\n' + text).join('\n\n');
+      },
+      countAll() { return data.themes.reduce((total, theme) => total + this.count(theme.id), 0); },
+      clearAll() { for (const theme of data.themes) this.clear(theme.id); },
+      copyAll() { return copyText(this.formatAll()); },
+      issues: () => [...problems],
+    };
+  }
+
+  const api = { schemaVersion, validateDocument, blank, hasAnswer, formatAnswers, createAnswers };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.DCardsAnswers = api;
+})(globalThis);
+
+</script>
+<script>
+(function(root) {
+  'use strict';
+  const A = typeof module !== 'undefined' && module.exports ? require('./answer.js') : root.DCardsAnswers;
+  const {blank, hasAnswer} = A;
+  const status = answer => hasAnswer(answer) ? 'answered' : 'open';
+  const stateLabels = {open:'未回答',answered:'回答あり'};
+  const messageLabels = {
+    'copied':'回答をコピーしました。',
+    'copy-changed':'回答をコピーしました。コピー中に変更した内容は含まれていません。',
+    'save-failed':'回答を保存できません。閉じる前にコピーしてください。',
+    'restore-failed':'保存した回答の一部を読み込めませんでした。',
+    'storage-unavailable':'このブラウザーでは回答を保存・復元できません。閉じる前にコピーしてください。',
+    'clear-failed':'保存された回答を削除できませんでした。再読み込みすると元の回答が戻る場合があります。'
+  };
+  let nextId=0;
+  const uid=()=> 'dc-'+(++nextId);
+  const figureKey=(themeId,cardId)=>JSON.stringify([themeId,cardId]);
+  function el(tag,attrs={},...children) {
+    const node=document.createElement(tag);
+    for(const [key,value] of Object.entries(attrs)) {
+      if(value===false || value===null || value===undefined) continue;
+      node.setAttribute(key,value===true?'':String(value));
+    }
+    for(const child of children.flat(Infinity)) if(child!==null && child!==undefined) node.append(child instanceof Node?child:String(child));
+    return node;
+  }
+  const text=(content,cls='')=>el('p',{class:cls||null},content);
+  function button(label,kind='secondary',attrs={}) {
+    return el('button',{type:'button',class:'dc-button'+(kind==='primary'?' dc-button-primary':''),...attrs},label);
+  }
+
+  const radioBindings=new WeakMap();
+  function radioGroup(input) {
+    return Array.from(input.getRootNode().querySelectorAll('.dc-radio')).filter(peer=>peer.name===input.name && peer.form===input.form);
+  }
+  function selectRadio(input,selected) {
+    if(input.disabled)return;
+    for(const peer of radioGroup(input)) {
+      peer.checked=selected && peer===input;
+      radioBindings.get(peer).selected=peer.checked;
+    }
+    radioBindings.get(input).onChange(selected);
+  }
+  function radio({name=uid(),checked=false,label='選択肢',value}={},onChange=()=>{}) {
+    const input=el('input',{type:'radio',class:'dc-radio',name,checked,value,'aria-label':label});
+    radioBindings.set(input,{selected:checked,onChange});
+    input.addEventListener('click',()=>selectRadio(input,!radioBindings.get(input).selected));
+    input.addEventListener('keydown',event=>{
+      if(event.key===' ' || event.key==='Enter') {
+        event.preventDefault();
+        if(!event.repeat)selectRadio(input,!radioBindings.get(input).selected);
+        return;
+      }
+      const direction={ArrowLeft:-1,ArrowUp:-1,ArrowRight:1,ArrowDown:1}[event.key];
+      if(!direction)return;
+      event.preventDefault();
+      const peers=radioGroup(input);
+      const next=peers[(peers.indexOf(input)+direction+peers.length)%peers.length];
+      if(next){next.focus();selectRadio(next,true);}
+    });
+    return input;
+  }
+  function input(value='',attrs={}) {
+    const node=el('textarea',{class:'dc-input',rows:3,'aria-label':'自由入力',...attrs},value);
+    if (!CSS.supports('field-sizing', 'content')) {
+      const resize = () => {
+        if (!node.getBoundingClientRect().width) return;
+        node.style.height = 'auto';
+        node.style.height = (node.scrollHeight + 4) + 'px';
+      };
+      node.addEventListener('input', resize);
+      new ResizeObserver(resize).observe(node);
+    }
+    return node;
+  }
+
+  function cardNav(cards,onSelect=()=>{}) {
+    const nav=el('nav',{class:'dc-nav','aria-label':'カード一覧'});
+    cards.forEach((card,index)=>{
+      const target=el('button',{type:'button',class:'dc-nav-button','data-card-id':card.id,title:card.title,'aria-current':String(index===0),'data-state':'open'},String(index+1));
+      target.addEventListener('click',()=>onSelect(index));
+      nav.append(target);
+    });
+    return nav;
+  }
+  function updateNav(nav,index,stateOf) {
+    Array.from(nav.children).forEach((target,position)=>{
+      const state=stateOf(target.dataset.cardId);
+      target.setAttribute('aria-current',String(position===index));
+      target.dataset.state=state;
+      target.setAttribute('aria-label','カード '+(position+1)+'：'+stateLabels[state]);
+    });
+  }
+  function context(card) {
+    return el('section',{class:'dc-context'},el('h3',{class:'dc-section-label'},'背景'),card.context.map(paragraph=>text(paragraph)));
+  }
+  function figure(svg,caption,number) {
+    const frame=el('div',{class:'mb-figure-frame'});
+    frame.innerHTML=svg;
+    frame.querySelector('svg')?.setAttribute('aria-label',caption);
+    return el('figure',{class:'mb-figure'},frame,el('figcaption',{},'図'+number+'　'+caption));
+  }
+  function optionGroup(card,answer=blank(),onChange=()=>{},labelId) {
+    const name=uid();
+    const group=el('fieldset',{class:'dc-options','aria-labelledby':labelId});
+    for(const item of card.options) {
+      const recommended=card.recommendation?.option===item.id;
+      const control=radio({name,checked:answer.choice===item.id,label:item.label,value:item.id},checked=>{
+        answer.choice=checked?item.id:null;
+        onChange(answer);
+      });
+      group.append(el('label',{class:'dc-option'},control,
+        el('span',{class:'dc-option-label'},item.label,recommended?el('span',{class:'dc-recommended'},'推奨'):null),
+        el('span',{class:'dc-option-consequence'},item.consequence)));
+    }
+    return group;
+  }
+  function recommendation(card) {
+    if(!card.recommendation)return null;
+    const chosen=card.options.find(item=>item.id===card.recommendation.option);
+    return text('推奨：'+chosen.label+'。'+card.recommendation.reason,'dc-recommendation');
+  }
+  function note(answer,onChange,labelId) {
+    const id=uid();
+    const field=input(answer.note,{id,'aria-describedby':labelId});
+    field.addEventListener('input',()=>{answer.note=field.value;onChange(answer);});
+    return el('div',{},el('label',{class:'dc-section-label',for:id,style:'display:block'},'自由入力'),field);
+  }
+  function decisionCard(card,{answer=blank(),position=1,total=1,svg,figureNumber=1,onChange=()=>{}}={}) {
+    const questionId=uid();
+    const state=el('span',{'data-state':status(answer)},stateLabels[status(answer)]);
+    const changed=value=>{state.dataset.state=status(value);state.textContent=stateLabels[status(value)];onChange(value);};
+    return el('article',{class:'mb-card dc-card','data-card-id':card.id,'aria-labelledby':questionId},
+      el('div',{class:'dc-card-meta'},el('span',{},'カード '+position+' / '+total+'　'+card.id),state),
+      context(card),
+      card.figure&&svg?figure(svg,card.figure.caption,figureNumber):null,
+      el('h2',{class:'dc-question',id:questionId},card.title),
+      optionGroup(card,answer,changed,questionId),
+      recommendation(card),
+      note(answer,changed,questionId));
+  }
+  function pager(onMove=()=>{}) {
+    const previous=button('前へ','secondary',{'data-move':'-1'});
+    const next=button('次へ','primary',{'data-move':'1'});
+    previous.addEventListener('click',()=>onMove(-1));
+    next.addEventListener('click',()=>onMove(1));
+    return el('div',{class:'dc-pager'},previous,el('span',{class:'dc-pager-position','aria-live':'polite'}),next);
+  }
+  function updatePager(node,index,total,nextIsNewTheme=false) {
+    node.querySelector('[data-move="-1"]').disabled=index===0;
+    const next=node.querySelector('[data-move="1"]');
+    next.disabled=index===total-1;
+    next.textContent=nextIsNewTheme?'次のテーマへ':'次へ';
+    node.querySelector('.dc-pager-position').textContent=(index+1)+' / '+total;
+  }
+  const count=(answered,total)=>text('回答あり '+answered+' / '+total+'枚','dc-count');
+  function footer(onClear=()=>{},onCopy=()=>{}) {
+    const clear=button('回答をクリア','secondary',{'data-clear':true});
+    const copy=button('回答をコピー','primary',{'data-copy':true});
+    clear.addEventListener('click',onClear);
+    copy.addEventListener('click',onCopy);
+    return el('footer',{class:'dc-footer'},
+      el('div',{class:'dc-footer-row'},count(0,0),el('div',{class:'dc-actions'},clear,copy)),
+      el('div',{class:'dc-copy-result',role:'status','aria-live':'polite','aria-atomic':'true'}));
+  }
+  function manualCopy(content) {
+    const field=input(content,{readonly:true,'aria-label':'コピーする回答'});
+    const select=button('全文を選択');
+    select.addEventListener('click',()=>{field.focus();field.select();});
+    return el('section',{class:'dc-manual'},el('h3',{},'この欄からコピーしてください'),
+      text('ブラウザーが自動コピーを許可しませんでした。全文を選択し、コピーしてください。'),field,select);
+  }
+  function message(code) {
+    return text(messageLabels[code],'dc-feedback'+(['copied','copy-changed'].includes(code)?'':' dc-error'));
+  }
+  async function copyAllInto(area,answers) {
+    area.replaceChildren();
+    const result=await answers.copyAll();
+    area.replaceChildren(result.ok?message(result.text===answers.formatAll()?'copied':'copy-changed'):manualCopy(result.text));
+  }
+  function confirmClear(themeName,onClear,confirm=message=>window.confirm(message)) {
+    if(confirm(themeName+'の回答をクリアしますか？')){onClear();return true;}
+    return false;
+  }
+  function browserIO() {
+    return {
+      read: key=>localStorage.getItem(key),
+      write: (key,value)=>localStorage.setItem(key,value),
+      remove: key=>localStorage.removeItem(key),
+      keys: ()=>Object.keys(localStorage),
+      copy: text=>navigator.clipboard.writeText(text),
+    };
+  }
+
+  function themeHeading(theme,position=1,total=1) {
+    return el('header',{class:'dc-header'},
+      total>1?el('p',{class:'dc-theme-position'},'テーマ '+position+' / '+total):null,
+      el('h1',{},theme.name),
+      theme.description?text(theme.description):null);
+  }
+
+  function workspace(data,figures={},io=browserIO()) {
+    const answers=A.createAnswers(data,io);
+    const steps=data.themes.flatMap((theme,themeIndex)=>theme.cards.map(card=>({theme,themeIndex,card})));
+    const figureNumbers=new Map();
+    for(const theme of data.themes) theme.cards.filter(card=>card.figure).forEach((card,position)=>figureNumbers.set(figureKey(theme.id,card.id),position+1));
+    let index=0,busy=false,shownTheme=null,nav=null;
+    const heading=el('div',{});
+    const navSlot=el('div',{});
+    const slot=el('div',{});
+    const warning=el('div',{class:'dc-feedback dc-error',role:'status'});
+    const pages=pager(step=>show(index+step));
+    const foot=footer(()=>confirmClear('すべてのテーマ',()=>{answers.clearAll();feedback.replaceChildren();show(index);}),async()=>{
+      busy=true;refresh();
+      await copyAllInto(feedback,answers);
+      busy=false;refresh();
+    });
+    const feedback=foot.querySelector('.dc-copy-result');
+    function refresh() {
+      const {theme,card}=steps[index];
+      const answered=answers.countAll();
+      updateNav(nav,theme.cards.indexOf(card),id=>status(answers.get(theme.id,id)));
+      updatePager(pages,index,steps.length,steps[index+1]&&steps[index+1].theme!==theme);
+      foot.querySelector('.dc-count').textContent=count(answered,steps.length).textContent;
+      const copy=foot.querySelector('[data-copy]');
+      copy.disabled=busy||answered===0;copy.textContent=busy?'コピー中…':'回答をコピー';
+      foot.querySelector('[data-clear]').disabled=busy||answered===0;
+      warning.replaceChildren(...answers.issues().map(code=>messageLabels[code]+' '));
+      warning.hidden=!answers.issues().length;
+    }
+    function show(target) {
+      index=Math.max(0,Math.min(steps.length-1,target));
+      const {theme,themeIndex,card}=steps[index];
+      if(shownTheme!==theme) {
+        shownTheme=theme;
+        heading.replaceChildren(themeHeading(theme,themeIndex+1,data.themes.length));
+        const offset=steps.findIndex(step=>step.theme===theme);
+        nav=cardNav(theme.cards,position=>show(offset+position));
+        navSlot.replaceChildren(nav);
+      }
+      slot.replaceChildren(decisionCard(card,{
+        answer:answers.get(theme.id,card.id),position:theme.cards.indexOf(card)+1,total:theme.cards.length,
+        svg:figures[figureKey(theme.id,card.id)],figureNumber:figureNumbers.get(figureKey(theme.id,card.id)),
+        onChange:value=>{answers.update(theme.id,card.id,value);feedback.replaceChildren();refresh();}
+      }));
+      refresh();
+    }
+    if(!steps.length) return el('div',{},text('カードがありません。'));
+    show(0);
+    return el('div',{},heading,navSlot,slot,pages,foot,warning);
+  }
+
+  const inventory=[
+    ['card-parts','カードの部品',[
+      ['context','背景',context],['figure','図',figure],['option-group','選択肢と帰結',optionGroup],
+      ['recommendation','推奨と理由',recommendation],['decision-card','decision card',decisionCard]
+    ]],
+    ['navigation','移動',[['theme-heading','テーマ見出し',themeHeading],['card-nav','カード番号',cardNav],['pager','前へ／次へ',pager]]],
+    ['answers','回答の操作',[['footer','回答数とコピー',footer],['manual-copy','手動コピー',manualCopy],['messages','メッセージ',message]]],
+    ['screens','画面全体',[['workspace','decision card の画面',workspace]]]
+  ];
+  const api={inventory,el,uid,figureKey,messageLabels,browserIO,copyAllInto,confirmClear,updateNav,updatePager};
+  for(const [,,entries] of inventory) for(const [id,,build] of entries) api[id]=build;
+  if(typeof module!=='undefined'&&module.exports)module.exports=api;
+  else root.DCardsComponents=api;
+})(globalThis);
+
+</script>
+<script>
+try {
+  const data = JSON.parse(document.getElementById('dc-data').textContent);
+  const figures = JSON.parse(document.getElementById('dc-figures').textContent);
+  document.getElementById('dc-app').append(DCardsComponents.workspace(data, figures));
+} catch {
+  document.getElementById('dc-app').textContent = 'カードのデータを読み込めませんでした。HTMLの生成元で確認してください。';
+}
+</script>
+</body>
+</html>
