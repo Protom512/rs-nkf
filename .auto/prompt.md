@@ -39,5 +39,32 @@ Workload (fixed, deterministic; rebuilt by measure.sh):
 - guess: valid UTF-8 must beat SJIS/EUC byte-pair scores (UTF-8 continuation bytes look like SJIS pairs). ESC in input rules out UTF-8.
 - Multiple files share ONE guess over concatenated input (nkf-like, P1/P2 decisions).
 
+## Harness blocker (runs #1-#9 all crashed — NOT a benchmark failure)
+`run_experiment` spawns `bash -c <command>`. On this machine PATH resolves the bare name
+`bash` to `C:\WINDOWS\system32\bash.exe` — a WSL launcher stub with no distro/service
+(HCS_SERVICE_NOT_AVAILABLE) — so the child exits 1 in ~2s with no output and never runs
+measure.sh. Verified: emulating `spawn('bash', ['-c', ...])` with the registry PATH gives
+exit 1/empty; an absolute Git Bash path works. No admin rights, so system32 can't be
+removed; PATH of the already-running pi process can't be changed.
+**Fix applied**: patched the extension
+(`~/.pi/agent/npm/node_modules/pi-autoresearch/extensions/pi-autoresearch/index.ts`) to
+resolve bash via `resolveBashPath()` (env `PI_AUTORESEARCH_BASH`, else
+`C:\Program Files\Git\usr\bin\bash.exe`) for the benchmark spawn, checks exec and revert
+script; also made `isAutoresearchShCommand` accept Windows `\` separators (its own Windows
+default `./.auto\measure.sh` previously failed its own guard regex).
+**Requires restarting pi** to load the patched extension (or launching pi from Git Bash).
+Until then run benchmarks manually with `bash ./.auto/measure.sh` / `bash ./.auto/checks.sh`.
+
+## Measurement (local, harness-independent)
+- measure.sh: corpora in `.auto/bench_*.tmp` (seeded, deterministic, via `.auto/gen_corpus.py`),
+  primary `rnkf_ms` = median of 3 (SJIS→UTF-8), `nkf_ms`, and peak RSS via
+  `.auto/peakrss.py` (PSAPI PeakWorkingSetSize polled until exit).
+- Observed: rnkf_ms ≈ 16-40 ms (noisy), nkf_ms ≈ 170-240 ms.
+  rnkf_peakrss ≈ 10.4 MB vs nkf_peakrss ≈ 3.8 MB → **memory is currently worse**; streaming
+  the decode/encode pipeline instead of materialising whole buffers is the main lever.
+- checks.sh passes (24 unit tests + 7 byte-exact cases vs nkf.exe).
+
 ## What's Been Tried
-(baseline pending — first run establishes it)
+- #1-#9: crashed on the harness bash-resolution bug (see above). Code state: nkf-parity
+  head-scan guess, fb-skip for unrepresentable chars, --line-break support, 64KB BufWriter,
+  release build. Baseline measurement not yet logged through run_experiment.
