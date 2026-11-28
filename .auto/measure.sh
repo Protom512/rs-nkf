@@ -1,4 +1,9 @@
 #!/bin/bash
+# Diagnostic trace (harness runs this via `bash -c` and reported crashes with no
+# output). Deleted once the harness is known-good.
+exec 3>>.auto/trace.tmp
+echo "ENTER pid=$$ cwd=$PWD argv0=$0 args=$* path=$PATH" >&3
+
 # Benchmark: rnkf vs reference nkf 2.1.5 (nkf/nkf.exe) on fixed corpora.
 # Primary: rnkf_ms (median wall ms of the sjis->utf8 conversion).
 # Secondary: nkf_ms (reference, informational), peak working set for both.
@@ -10,12 +15,7 @@ set -eu
 set -o pipefail 2>/dev/null || true
 cd "$(dirname "$0")/.."
 
-# Diagnostic trace (harness runs this via `bash -c`; crashes gave no output). Removed
-# once the harness is known-good.
-exec 2>.auto/measure.trace
-set -x
-echo "trace cwd=$PWD bash=$0 path=$PATH" >&2
-echo "trace python=$(command -v python) cargo=$(command -v cargo) uname=$(uname -s)" >&2
+echo " AFTER_CD cwd=$PWD python=$(command -v python) cargo=$(command -v cargo)" >&3
 
 cargo build -q --release 2>&1 | tail -3
 
