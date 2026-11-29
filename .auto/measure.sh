@@ -38,9 +38,11 @@ peakrss() {
 }
 
 
-# primary metric: SJIS -> UTF-8, median of 3
+# primary metric: SJIS -> UTF-8.
+# The machine is noisy (subprocess spawn alone swings 4-20 ms), so both binaries are
+# measured the same way: minimum of 7 launches, which tracks the deterministic work.
 times=()
-for _ in 0 1 2; do
+for _ in 0 1 2 3 4 5 6; do
   times+=($(python -c "
 import subprocess, time
 t0=time.perf_counter()
@@ -48,12 +50,16 @@ subprocess.run(['./target/release/rnkf.exe','--to=utf8','./.auto/bench_sjis.tmp'
 print(f'{(time.perf_counter()-t0)*1000:.2f}')
 "))
 done
-rnkf_ms=$(printf '%s\n' "${times[@]}" | sort -n | sed -n 2p)
+rnkf_ms=$(printf '%s\n' "${times[@]}" | sort -n | head -1)
 nkf_ms=$(python -c "
 import subprocess, time
-t0=time.perf_counter()
-subprocess.run(['./nkf/nkf.exe','-w','./.auto/bench_sjis.tmp'],stdout=subprocess.DEVNULL)
-print(f'{(time.perf_counter()-t0)*1000:.2f}')
+best=None
+for _ in range(7):
+    t0=time.perf_counter()
+    subprocess.run(['./nkf/nkf.exe','-w','./.auto/bench_sjis.tmp'],stdout=subprocess.DEVNULL)
+    d=(time.perf_counter()-t0)*1000
+    if best is None or d<best: best=d
+print(f'{best:.2f}')
 ")
 
 echo "METRIC rnkf_ms=$rnkf_ms"

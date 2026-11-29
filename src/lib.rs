@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 /// Capacity of the output buffer. stdout is a line writer by default, which would
 /// flush on every newline of a converted file.
-const OUTPUT_BUF: usize = 64 * 1024;
+const OUTPUT_BUF: usize = 128 * 1024;
 
 /// A modern, safe, and fast nkf implementation in Rust.
 #[derive(Parser, Debug)]
@@ -103,7 +103,7 @@ fn encode_skipping(to: &'static encoding_rs::Encoding, text: &str) -> Vec<u8> {
 const HEAD_SIZE: usize = 2048;
 /// Input chunk size. Peak memory is one input chunk plus its decoded text, not the
 /// whole file.
-const INPUT_BUF: usize = 32 * 1024;
+const INPUT_BUF: usize = 256 * 1024;
 
 /// Reads up to `HEAD_SIZE` bytes of `reader` (nkf's guess window).
 fn read_head(reader: &mut dyn Read) -> io::Result<Vec<u8>> {
