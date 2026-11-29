@@ -264,8 +264,13 @@ fn convert_streamed(
 
     let to_utf8 = config.to_encoding == encoding_rs::UTF_8;
     let line_repl = config.line_break.map(|mode| mode.as_str());
+    // UTF-8 output without line-ending rewriting: decode straight into the output
+    // buffer, so decoded bytes are touched once instead of String + writer copy.
+    let direct = to_utf8 && line_repl.is_none();
     let mut decoder = from_encoding.new_decoder();
     let mut raw = vec![0u8; INPUT_BUF];
+    let mut out = vec![0u8; OUTPUT_BUF];
+    let mut out_len = 0usize;
     let mut text = String::with_capacity(INPUT_BUF + INPUT_BUF / 2 + 16);
     // A CR at the end of a chunk: whether it was part of a CRLF is only known
     // once the next chunk starts.
@@ -289,6 +294,24 @@ fn convert_streamed(
 
         let mut pos = 0usize;
         loop {
+            if direct {
+                // Keep at least one character (and one U+FFFD) of output space free,
+                // so decode_to_utf8 always makes progress.
+                if out.len() - out_len < 8 {
+                    sink.write_all(&out[..out_len])?;
+                    out_len = 0;
+                }
+                let (res, read, written, errs) =
+                    decoder.decode_to_utf8(&src[pos..], &mut out[out_len..], last);
+                pos += read;
+                out_len += written;
+                had_errors |= errs;
+                if res == encoding_rs::CoderResult::OutputFull {
+                    continue;
+                }
+                break;
+            }
+
             text.clear();
             let (res, read, errs) = decoder.decode_to_string(&src[pos..], &mut text, last);
             pos += read;
@@ -340,7 +363,11 @@ fn convert_streamed(
         }
 
         if last {
-            if pending_cr {
+            if direct {
+                if out_len > 0 {
+                    sink.write_all(&out[..out_len])?;
+                }
+            } else if pending_cr {
                 sink.write_all(line_repl.unwrap_or("\r").as_bytes())?;
             }
             if had_errors {
@@ -363,12 +390,10 @@ pub fn process(config: &Config) -> Result<(), NkfError> {
         return trigger_internal_error(true);
     }
 
-    // Buffered output: stdout is line-buffered by default, which flushes per line.
+    // Buffered output: stdout is line-buffered by default, which would flush on
+    // every newline. A file needs no buffer of our own — chunks go straight to it.
     let mut sink: Box<dyn Write> = match &config.output_path {
-        Some(output_path) => Box::new(BufWriter::with_capacity(
-            OUTPUT_BUF,
-            fs::File::create(output_path)?,
-        )),
+        Some(output_path) => Box::new(fs::File::create(output_path)?),
         None => Box::new(BufWriter::with_capacity(OUTPUT_BUF, io::stdout().lock())),
     };
 
