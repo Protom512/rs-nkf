@@ -5,3 +5,6 @@ token.txt
 nkf/*.exe
 nkf/*.o
 .auto/*.tmp
+/mutants.out
+/mutants.out.old
+/.audit/
