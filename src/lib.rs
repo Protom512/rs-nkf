@@ -11,6 +11,7 @@ use std::borrow::Cow;
 use std::fs;
 use std::io::{self, BufWriter, Read, Write};
 use std::path::PathBuf;
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 
 // This is the library crate for rsnkf.
 // The main logic will be implemented here, callable from main.rs.
@@ -242,25 +243,89 @@ fn convert_buffered(
     Ok(())
 }
 
+/// One input chunk plus the end-of-input flag.
+struct Chunk {
+    data: Vec<u8>,
+    last: bool,
+}
+
+/// Chunk producer running on a background thread, so the kernel copy of the next
+/// chunk overlaps decode+write of the current one. Buffers circulate between the
+/// threads, so memory stays bounded at a couple of chunks regardless of file size.
+struct ChunkReader {
+    rx: Receiver<io::Result<Chunk>>,
+    free_tx: SyncSender<Vec<u8>>,
+}
+
+fn spawn_chunk_reader(mut reader: Box<dyn Read + Send>) -> ChunkReader {
+    // One chunk in flight to the consumer plus one waiting to be filled: the reader
+    // always has a buffer, so reading overlaps conversion. Two buffers circulate.
+    let (data_tx, rx) = sync_channel::<io::Result<Chunk>>(1);
+    let (free_tx, free_rx) = sync_channel::<Vec<u8>>(2);
+    free_tx.send(vec![0u8; INPUT_BUF]).ok();
+    free_tx.send(vec![0u8; INPUT_BUF]).ok();
+    // Small stack: the thread only loops on read().
+    let _ = std::thread::Builder::new().stack_size(64 * 1024).spawn(move || {
+        loop {
+            let mut data = match free_rx.recv() {
+                Ok(buf) => buf,
+                Err(_) => return,
+            };
+            let mut len = 0usize;
+            let mut last = false;
+            while len < data.len() {
+                match reader.read(&mut data[len..]) {
+                    Ok(0) => {
+                        last = true;
+                        break;
+                    }
+                    Ok(n) => len += n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(e) => {
+                        data_tx.send(Err(e)).ok();
+                        return;
+                    }
+                }
+            }
+            data.truncate(len);
+            if data_tx.send(Ok(Chunk { data, last })).is_err() {
+                return;
+            }
+            if last {
+                return;
+            }
+        }
+    });
+    ChunkReader { rx, free_tx }
+}
+
 /// Streaming conversion of one input: read chunk -> decode -> line endings ->
 /// encode -> write. Live memory is bounded by the buffers, independent of file size.
 fn convert_streamed(
-    reader: &mut dyn Read,
+    reader: Box<dyn Read + Send>,
     sink: &mut dyn Write,
     config: &Config,
 ) -> Result<(), NkfError> {
-    let head = read_head(reader)?;
-    if head.is_empty() {
-        return Ok(()); // Empty input: nkf emits nothing.
-    }
-    let from_encoding = resolve_from(config, &head);
-
     let to_name = config.to_encoding.name();
     if to_name == "ISO-2022-JP" || to_name == "UTF-16LE" || to_name == "UTF-16BE" {
-        let mut all = head;
+        // Stateful targets need the whole input (escape state / single BOM).
+        let mut reader = reader;
+        let mut all = Vec::new();
         reader.read_to_end(&mut all)?;
-        return convert_buffered(&all, sink, config, from_encoding);
+        if all.is_empty() {
+            return Ok(()); // Empty input: nkf emits nothing.
+        }
+        let head = &all[..all.len().min(HEAD_SIZE)];
+        return convert_buffered(&all, sink, config, resolve_from(config, head));
     }
+
+    let mut cr = spawn_chunk_reader(reader);
+    let first = recv_chunk(&mut cr.rx)?;
+    if first.data.is_empty() {
+        return Ok(()); // Empty input: nkf emits nothing.
+    }
+    // nkf guesses from the head only (HOLD_SIZE * 2 = 2048 bytes).
+    let from_encoding = resolve_from(config, &first.data[..first.data.len().min(HEAD_SIZE)]);
 
     let to_utf8 = config.to_encoding == encoding_rs::UTF_8;
     let line_repl = config.line_break.map(|mode| mode.as_str());
@@ -268,29 +333,23 @@ fn convert_streamed(
     // buffer, so decoded bytes are touched once instead of String + writer copy.
     let direct = to_utf8 && line_repl.is_none();
     let mut decoder = from_encoding.new_decoder();
-    let mut raw = vec![0u8; INPUT_BUF];
     let mut out = vec![0u8; OUTPUT_BUF];
     let mut out_len = 0usize;
-    let mut text = String::with_capacity(INPUT_BUF + INPUT_BUF / 2 + 16);
+    // Only the rewriting paths need a decoded-text buffer.
+    let mut text = if direct {
+        String::new()
+    } else {
+        String::with_capacity(INPUT_BUF + INPUT_BUF / 2 + 16)
+    };
     // A CR at the end of a chunk: whether it was part of a CRLF is only known
     // once the next chunk starts.
     let mut pending_cr = false;
     let mut had_errors = false;
-    let mut first = true;
+    let mut chunk = first;
 
     loop {
-        let last: bool;
-        let src: &[u8];
-        if first {
-            first = false;
-            src = &head[..];
-            // A short head read means the input ended here.
-            last = head.len() < HEAD_SIZE;
-        } else {
-            let n = reader.read(&mut raw)?;
-            last = n == 0;
-            src = &raw[..n];
-        }
+        let src: &[u8] = &chunk.data;
+        let last = chunk.last;
 
         let mut pos = 0usize;
         loop {
@@ -362,6 +421,9 @@ fn convert_streamed(
             break;
         }
 
+        // Hand the buffer back to the reader thread; it is reused as is.
+        cr.free_tx.send(chunk.data).ok();
+
         if last {
             if direct {
                 if out_len > 0 {
@@ -378,7 +440,14 @@ fn convert_streamed(
             }
             return Ok(());
         }
+        chunk = recv_chunk(&mut cr.rx)?;
     }
+}
+
+/// Next chunk from the reader thread, surfacing its I/O errors.
+fn recv_chunk(rx: &mut Receiver<io::Result<Chunk>>) -> Result<Chunk, io::Error> {
+    rx.recv()
+        .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "input reader stopped"))?
 }
 
 /// Processes the input based on the provided configuration.
@@ -432,11 +501,10 @@ pub fn process(config: &Config) -> Result<(), NkfError> {
     // All inputs are converted and concatenated into a single output (nkf behavior).
     if config.files.is_empty() {
         // No input files specified, read from stdin
-        convert_streamed(&mut io::stdin().lock(), sink.as_mut(), config)?;
+        convert_streamed(Box::new(io::stdin()), sink.as_mut(), config)?;
     } else {
         for file_path in &config.files {
-            let mut file = fs::File::open(file_path)?;
-            convert_streamed(&mut file, sink.as_mut(), config)?;
+            convert_streamed(Box::new(fs::File::open(file_path)?), sink.as_mut(), config)?;
         }
     }
     sink.flush()?;
