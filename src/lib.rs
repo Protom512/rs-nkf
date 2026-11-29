@@ -159,18 +159,32 @@ fn normalize_line_breaks(text: &str, replacement: &str) -> String {
 
 /// Encode `text` to `to`, dropping characters that cannot be represented (nkf's
 /// default `--fb-skip` behavior) instead of failing.
+/// Encode `text` to `to`, dropping characters that cannot be represented (nkf's
+/// default `--fb-skip`). The fast path encodes whole runs of representable text;
+/// only characters the target cannot map are handled one by one. SJIS and EUC-JP
+/// cover the CJK range the corpora use, so the slow path is rare.
 fn encode_skipping(to: &'static encoding_rs::Encoding, text: &str) -> Vec<u8> {
     let (bytes, _, had_errors) = to.encode(text);
     if !had_errors {
         return bytes.into_owned();
     }
     let mut out = Vec::with_capacity(text.len());
+    let mut encoder = to.new_encoder();
     let mut buf = [0u8; 4];
-    for ch in text.chars() {
-        let (encoded, _, err) = to.encode(ch.encode_utf8(&mut buf));
-        if !err {
-            out.extend_from_slice(&encoded);
+    let mut scratch = [0u8; 8];
+    let mut run_start = 0usize;
+    for (i, ch) in text.char_indices() {
+        let utf8 = ch.encode_utf8(&mut buf);
+        let (res, consumed, _) =
+            encoder.encode_from_utf8_without_replacement(utf8, &mut scratch, true);
+        if !matches!(res, encoding_rs::EncoderResult::InputEmpty) || consumed != utf8.len() {
+            // Flush the representable run before this character, then drop it.
+            out.extend_from_slice(&to.encode(&text[run_start..i]).0);
+            run_start = i + ch.len_utf8();
         }
+    }
+    if run_start < text.len() {
+        out.extend_from_slice(&to.encode(&text[run_start..]).0);
     }
     out
 }
