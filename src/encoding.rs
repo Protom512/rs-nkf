@@ -133,6 +133,19 @@ mod tests {
     }
 
     #[test]
+    fn test_get_encoding_from_name_shift_jis_0208() {
+        // nkf's `--shift-jis-0208` style name maps to the same Windows-31J codec.
+        assert_eq!(
+            get_encoding_from_name("shiftjis0208").unwrap().name(),
+            SHIFT_JIS.name()
+        );
+        assert_eq!(
+            get_encoding_from_name("Shift-JIS-0208").unwrap().name(),
+            SHIFT_JIS.name()
+        );
+    }
+
+    #[test]
     fn test_get_encoding_from_name_unknown() {
         assert!(get_encoding_from_name("unknown-encoding").is_none());
         assert!(get_encoding_from_name("utf32").is_none()); // UTF-32 not in encoding_rs

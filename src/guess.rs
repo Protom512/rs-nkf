@@ -164,6 +164,51 @@ mod tests {
         assert_eq!(guess(&[0xE0, 0x40]).unwrap().encoding, SHIFT_JIS);
     }
 
+    /// Confidence counts the multibyte characters recognized in the head. It is the
+    /// only observable result of the two byte-range state machines besides the
+    /// encoding choice, so the range boundaries are invisible without it.
+    #[test]
+    fn test_guess_confidence_counts_pairs() {
+        assert_eq!(guess(b"Hello, world!").unwrap().confidence, 1.0);
+        // Six non-ASCII characters: one pair each in both 8-bit codes.
+        let text = "こんには世界";
+        assert_eq!(guess(text.as_bytes()).unwrap().confidence, 6.0);
+        assert_eq!(guess(&SHIFT_JIS.encode(text).0).unwrap().confidence, 6.0);
+        // One extra pair: the Shift_JIS machine also recognizes a pair inside the
+        // EUC-JP bytes, and `matched` is a counter shared by both machines.
+        assert_eq!(guess(&EUC_JP.encode(text).0).unwrap().confidence, 7.0);
+    }
+
+    #[test]
+    fn test_guess_keeps_scoring_the_surviving_code() {
+        // 0xFE is a legal EUC-JP lead but impossible Shift_JIS. Scanning must stop
+        // for both codes only together; EUC-JP keeps scoring the rest of the head.
+        let g = guess(&[0xFE, 0xA1, 0xFE, 0xA1]).unwrap();
+        assert_eq!(g.encoding, EUC_JP);
+        assert_eq!(g.confidence, 2.0);
+    }
+
+    #[test]
+    fn test_guess_rejects_bytes_impossible_in_both_8bit_codes() {
+        // 0x80 and 0xA0 are in neither code, and the pair is not valid UTF-8 either,
+        // so this falls through to nkf's lossy UTF-8 fallback.
+        assert_eq!(guess(&[0x80, 0xA0]).unwrap().encoding, UTF_8);
+        // 0xE0 leads a Shift_JIS pair, but 0x20 cannot trail it.
+        assert_eq!(guess(&[0xE0, 0x20]).unwrap().encoding, UTF_8);
+    }
+
+    #[test]
+    fn test_guess_euc_with_ascii_run() {
+        // EUC-JP leaves ASCII bytes unchanged, so plain bytes must not disqualify it.
+        assert_eq!(guess(b"\xa4\xb3Hello\xa4\xf3").unwrap().encoding, EUC_JP);
+    }
+
+    #[test]
+    fn test_guess_truncated_shift_jis_lead() {
+        // A file cut off after a lead byte is still Shift_JIS (state 1, not impossible).
+        assert_eq!(guess(b"\x82\xb1\x82").unwrap().encoding, SHIFT_JIS);
+    }
+
     #[test]
     fn test_guess_utf8_mixed_with_ascii_and_punctuation() {
         // Continuation byte 0x80 ("、" = E3 80 81) makes Shift_JIS impossible.
