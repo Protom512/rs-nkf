@@ -1,0 +1,65 @@
+ WARN --jobs=10 is probably too high and may overload your machine: each job runs a separate `cargo` process, and cargo may internally start many threads and subprocesses; values <= 8 are usually safe
+Found 160 mutants to test
+ok       Unmutated baseline in 18s build + 9s test
+ INFO Auto-set test timeout to 49s
+MISSED   src/lib.rs:21:31: replace * with + in 4s build + 12s test
+MISSED   src/lib.rs:132:5: replace trigger_internal_error -> Result<(), NkfError> with Ok(()) in 4s build + 12s test
+MISSED   src/lib.rs:186:18: replace < with <= in encode_skipping in 4s build + 9s test
+MISSED   src/lib.rs:201:5: replace read_head -> io::Result<Vec<u8>> with Ok(vec![0]) in 4s build + 8s test
+MISSED   src/lib.rs:201:5: replace read_head -> io::Result<Vec<u8>> with Ok(vec![1]) in 5s build + 6s test
+MISSED   src/lib.rs:197:30: replace * with + in 6s build + 9s test
+MISSED   src/lib.rs:203:15: replace < with <= in read_head in 3s build + 7s test
+TIMEOUT  src/lib.rs:21:31: replace * with / in 62s build + 49s test
+MISSED   src/lib.rs:201:5: replace read_head -> io::Result<Vec<u8>> with Ok(vec![]) in 6s build + 10s test
+MISSED   src/lib.rs:206:22: replace += with -= in read_head in 2s build + 7s test
+MISSED   src/lib.rs:203:15: replace < with == in read_head in 3s build + 12s test
+MISSED   src/lib.rs:206:22: replace += with *= in read_head in 2s build + 10s test
+MISSED   src/lib.rs:220:33: replace < with > in resolve_from in 3s build + 7s test
+MISSED   src/lib.rs:220:33: replace < with <= in resolve_from in 3s build + 8s test
+MISSED   src/lib.rs:220:33: replace < with == in resolve_from in 3s build + 9s test
+MISSED   src/lib.rs:252:27: replace == with != in convert_buffered in 2s build + 8s test
+MISSED   src/lib.rs:241:5: replace convert_buffered -> Result<(), NkfError> with Ok(()) in 5s build + 11s test
+MISSED   src/lib.rs:282:55: replace * with + in spawn_chunk_reader in 5s build + 12s test
+MISSED   src/lib.rs:282:55: replace * with / in spawn_chunk_reader in 5s build + 11s test
+MISSED   src/lib.rs:297:31: replace match guard e.kind() == io::ErrorKind::Interrupted with false in spawn_chunk_reader in 3s build + 8s test
+MISSED   src/lib.rs:297:40: replace == with != in spawn_chunk_reader in 2s build + 7s test
+MISSED   src/lib.rs:297:31: replace match guard e.kind() == io::ErrorKind::Interrupted with true in spawn_chunk_reader in 2s build + 12s test
+MISSED   src/lib.rs:324:58: replace || with && in convert_streamed in 3s build + 4s test
+MISSED   src/lib.rs:324:33: replace || with && in convert_streamed in 3s build + 6s test
+MISSED   src/lib.rs:324:16: replace == with != in convert_streamed in 5s build + 8s test
+MISSED   src/lib.rs:324:44: replace == with != in convert_streamed in 4s build + 10s test
+MISSED   src/lib.rs:324:69: replace == with != in convert_streamed in 3s build + 11s test
+MISSED   src/lib.rs:373:40: replace < with <= in convert_streamed in 6s build + 7s test
+MISSED   src/lib.rs:390:17: replace += with *= in convert_streamed in 3s build + 7s test
+MISSED   src/lib.rs:381:28: replace |= with &= in convert_streamed in 2s build + 10s test
+MISSED   src/lib.rs:391:24: replace |= with &= in convert_streamed in 3s build + 12s test
+MISSED   src/lib.rs:430:25: replace == with != in convert_streamed in 3s build + 10s test
+MISSED   src/lib.rs:430:30: replace && with || in convert_streamed in 3s build + 12s test
+MISSED   src/lib.rs:443:28: replace > with >= in convert_streamed in 2s build + 15s test
+TIMEOUT  src/lib.rs:373:40: replace < with > in convert_streamed in 4s build + 49s test
+TIMEOUT  src/lib.rs:373:30: replace - with + in convert_streamed in 4s build + 49s test
+TIMEOUT  src/lib.rs:373:40: replace < with == in convert_streamed in 9s build + 49s test
+TIMEOUT  src/lib.rs:379:21: replace += with *= in convert_streamed in 2s build + 49s test
+MISSED   src/guess.rs:44:46: delete ! in guess in 3s build + 9s test
+MISSED   src/guess.rs:58:23: replace && with || in guess in 4s build + 7s test
+MISSED   src/guess.rs:47:38: replace > with == in guess in 9s build + 4s test
+MISSED   src/guess.rs:47:38: replace > with >= in guess in 4s build + 7s test
+MISSED   src/guess.rs:47:38: replace > with < in guess in 3s build + 9s test
+MISSED   src/guess.rs:58:17: replace == with != in guess in 4s build + 8s test
+MISSED   src/guess.rs:58:33: delete - in guess in 2s build + 7s test
+MISSED   src/encoding.rs:41:9: delete match arm "shiftjis0208" in get_encoding_from_name in 9s build + 9s test
+MISSED   src/guess.rs:58:30: replace == with != in guess in 7s build + 13s test
+MISSED   src/guess.rs:58:20: delete - in guess in 8s build + 12s test
+MISSED   src/guess.rs:61:20: delete - in guess in 3s build + 7s test
+MISSED   src/guess.rs:62:28: replace == with != in guess in 3s build + 8s test
+MISSED   src/guess.rs:64:29: replace += with *= in guess in 4s build + 8s test
+MISSED   src/guess.rs:64:29: replace += with -= in guess in 4s build + 9s test
+MISSED   src/guess.rs:67:21: delete - in guess in 3s build + 9s test
+MISSED   src/guess.rs:61:17: replace != with == in guess in 2s build + 13s test
+MISSED   src/guess.rs:76:17: delete - in guess in 2s build + 8s test
+MISSED   src/guess.rs:82:29: replace += with *= in guess in 3s build + 9s test
+MISSED   src/guess.rs:80:26: replace == with != in guess in 2s build + 12s test
+MISSED   src/guess.rs:82:29: replace += with -= in guess in 4s build + 10s test
+MISSED   src/guess.rs:89:25: replace <= with > in guess in 5s build + 9s test
+MISSED   src/guess.rs:101:23: delete - in guess in 2s build + 5s test
+160 mutants tested in 4m: 55 missed, 89 caught, 11 unviable, 5 timeouts

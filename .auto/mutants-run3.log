@@ -1,0 +1,12 @@
+Found 148 mutants to test
+ok       Unmutated baseline in 13s build + 10s test
+ INFO Auto-set test timeout to 51s
+TIMEOUT  src/lib.rs:297:31: replace match guard e.kind() == io::ErrorKind::Interrupted with true in spawn_chunk_reader in 1s build + 51s test
+TIMEOUT  src/lib.rs:297:40: replace == with != in spawn_chunk_reader in 1s build + 51s test
+MISSED   src/lib.rs:386:34: replace && with || in convert_streamed in 1s build + 5s test
+MISSED   src/lib.rs:386:29: replace == with != in convert_streamed in 1s build + 1s test
+MISSED   src/lib.rs:386:45: replace == with != in convert_streamed in 1s build + 5s test
+MISSED   src/lib.rs:438:30: replace && with || in convert_streamed in 1s build + 4s test
+MISSED   src/lib.rs:438:25: replace == with != in convert_streamed in 1s build + 8s test
+MISSED   src/lib.rs:451:28: replace > with >= in convert_streamed in 1s build + 10s test
+148 mutants tested in 11m: 6 missed, 131 caught, 9 unviable, 2 timeouts

@@ -1,0 +1,18 @@
+ WARN --jobs=10 is probably too high and may overload your machine: each job runs a separate `cargo` process, and cargo may internally start many threads and subprocesses; values <= 8 are usually safe
+Found 147 mutants to test
+ok       Unmutated baseline in 10s build + 7s test
+ INFO Auto-set test timeout to 40s
+TIMEOUT  src/lib.rs:21:31: replace * with / in 3s build + 40s test
+MISSED   src/lib.rs:203:15: replace < with <= in read_head in 4s build + 5s test
+MISSED   src/lib.rs:324:58: replace || with && in convert_streamed in 4s build + 6s test
+MISSED   src/lib.rs:324:44: replace == with != in convert_streamed in 4s build + 5s test
+MISSED   src/lib.rs:324:69: replace == with != in convert_streamed in 4s build + 7s test
+MISSED   src/lib.rs:381:28: replace |= with &= in convert_streamed in 2s build + 4s test
+MISSED   src/lib.rs:391:24: replace |= with &= in convert_streamed in 3s build + 8s test
+TIMEOUT  src/lib.rs:297:31: replace match guard e.kind() == io::ErrorKind::Interrupted with true in spawn_chunk_reader in 4s build + 40s test
+TIMEOUT  src/lib.rs:297:40: replace == with != in spawn_chunk_reader in 5s build + 40s test
+TIMEOUT  src/lib.rs:373:40: replace < with == in convert_streamed in 3s build + 40s test
+TIMEOUT  src/lib.rs:373:30: replace - with + in convert_streamed in 3s build + 40s test
+TIMEOUT  src/lib.rs:373:40: replace < with > in convert_streamed in 7s build + 40s test
+TIMEOUT  src/lib.rs:379:21: replace += with *= in convert_streamed in 3s build + 40s test
+147 mutants tested in 3m: 6 missed, 124 caught, 10 unviable, 7 timeouts
