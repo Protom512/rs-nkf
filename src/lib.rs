@@ -4,8 +4,9 @@ pub mod error;
 pub mod guess;
 use crate::config::Config;
 use crate::guess::guess;
-use clap::Parser;
 pub use error::NkfError;
+use std::ffi::OsStr;
+use std::process::exit;
 use std::borrow::Cow;
 use std::fs;
 use std::io::{self, BufWriter, Read, Write};
@@ -19,35 +20,110 @@ use std::path::PathBuf;
 const OUTPUT_BUF: usize = 128 * 1024;
 
 /// A modern, safe, and fast nkf implementation in Rust.
-#[derive(Parser, Debug)]
-#[command(version, about, long_about = None)]
+#[derive(Debug)]
 pub struct Args {
     /// Flag to trigger a test error for demonstration purposes.
-    #[arg(long)]
     pub test_error: bool,
 
     /// Specify output encoding (e.g., utf8, sjis, eucjp)
-    #[arg(long = "to", value_name = "ENCODING")]
     pub to_encoding: Option<String>,
 
     /// Specify input encoding (e.g., utf8, sjis, eucjp)
-    #[arg(long = "from", value_name = "ENCODING")]
     pub from_encoding: Option<String>,
 
     /// Output to <FILE> instead of stdout
-    #[arg(short = 'O', long = "output", value_name = "FILE")]
     pub output_path: Option<PathBuf>,
 
-    /// Input files to process (stdin if not specified or '-')
+    /// Input files to process (stdin if not specified)
     pub files: Vec<PathBuf>,
 
     /// Guess the input encoding and print it
-    #[arg(short = 'g', long = "guess")]
     pub guess: bool,
 
     /// Convert line endings: lf, crlf, or cr (nkf -Lu / -Lw / -Lm)
-    #[arg(long = "line-break", value_name = "MODE")]
     pub line_break: Option<String>,
+}
+
+const USAGE: &str =
+    "usage: rnkf [--to=ENC] [--from=ENC] [--line-break=lf|crlf|cr] [-O FILE] [-g] [FILE...]\n";
+
+impl Args {
+    /// Parses `argv` (program name included).
+    ///
+    /// Hand-rolled instead of clap: clap's derived command schema costs megabytes
+    /// of mapped image and milliseconds of startup, a large share of a conversion
+    /// run whose whole conversion cost is ~20 ms for 14 MB.
+    pub fn parse_from<I>(argv: I) -> Result<Args, NkfError>
+    where
+        I: IntoIterator,
+        I::Item: AsRef<OsStr>,
+    {
+        let mut args = Args {
+            test_error: false,
+            to_encoding: None,
+            from_encoding: None,
+            output_path: None,
+            files: vec![],
+            guess: false,
+            line_break: None,
+        };
+        let mut it = argv.into_iter().skip(1);
+        while let Some(raw) = it.next() {
+            let arg = raw.as_ref().to_string_lossy().into_owned();
+            // `--flag value` takes the next argument; `--flag=value` carries it inline.
+            let mut next_value = |flag: &str| -> Result<String, NkfError> {
+                match it.next() {
+                    Some(v) => Ok(v.as_ref().to_string_lossy().into_owned()),
+                    None => Err(NkfError::Generic(format!("{flag} requires a value"))),
+                }
+            };
+            match arg.as_str() {
+                "--test-error" => args.test_error = true,
+                "--guess" | "-g" => args.guess = true,
+                "--help" | "-h" => {
+                    print!("{USAGE}");
+                    exit(0);
+                }
+                "--version" | "-V" => {
+                    println!("rnkf {}", env!("CARGO_PKG_VERSION"));
+                    exit(0);
+                }
+                "--to" => args.to_encoding = Some(next_value("--to")?),
+                "--from" => args.from_encoding = Some(next_value("--from")?),
+                "--line-break" => args.line_break = Some(next_value("--line-break")?),
+                "--output" => args.output_path = Some(PathBuf::from(next_value("--output")?)),
+                _ if arg.starts_with("--to=") => args.to_encoding = Some(arg[5..].to_string()),
+                _ if arg.starts_with("--from=") => {
+                    args.from_encoding = Some(arg[7..].to_string())
+                }
+                _ if arg.starts_with("--line-break=") => {
+                    args.line_break = Some(arg[13..].to_string())
+                }
+                _ if arg.starts_with("--output=") => {
+                    args.output_path = Some(PathBuf::from(arg[9..].to_string()))
+                }
+                _ if arg.starts_with("-O") => {
+                    let v = arg[2..].trim_start_matches('=');
+                    if v.is_empty() {
+                        args.output_path = Some(PathBuf::from(next_value("-O")?));
+                    } else {
+                        args.output_path = Some(PathBuf::from(v.to_string()));
+                    }
+                }
+                _ if arg.starts_with('-') && arg != "-" => {
+                    eprint!("error: unknown option '{arg}'\n{USAGE}");
+                    return Err(NkfError::Generic(format!("unknown option '{arg}'")));
+                }
+                _ => args.files.push(PathBuf::from(arg)),
+            }
+        }
+        Ok(args)
+    }
+
+    /// Parses the process arguments.
+    pub fn parse() -> Result<Args, NkfError> {
+        Self::parse_from(std::env::args_os())
+    }
 }
 
 // Renamed from placeholder_function and made private, as it's an internal helper.
@@ -442,5 +518,76 @@ mod tests {
 
         process(&cfg).unwrap();
         assert_eq!(fs::read(&output_path).unwrap(), b"line1\nline2\n");
+    }
+
+    fn os(args: &[&str]) -> Vec<String> {
+        std::iter::once("rnkf".to_string())
+            .chain(args.iter().map(|a| a.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn test_parse_flags_both_value_forms() {
+        let a = Args::parse_from(&os(&["--to=utf8", "--from", "sjis", "--line-break=lf", "-g"])).unwrap();
+        assert_eq!(a.to_encoding.as_deref(), Some("utf8"));
+        assert_eq!(a.from_encoding.as_deref(), Some("sjis"));
+        assert_eq!(a.line_break.as_deref(), Some("lf"));
+        assert!(a.guess);
+
+        let b = Args::parse_from(&os(&["-Oout.bin", "in.txt"])).unwrap();
+        assert_eq!(b.output_path, Some(PathBuf::from("out.bin")));
+        assert_eq!(b.files, vec![PathBuf::from("in.txt")]);
+
+        let c = Args::parse_from(&os(&["-O", "out.bin", "in.txt"])).unwrap();
+        assert_eq!(c.output_path, Some(PathBuf::from("out.bin")));
+
+        let d = Args::parse_from(&os(&["--output=out.bin", "--test-error"])).unwrap();
+        assert_eq!(d.output_path, Some(PathBuf::from("out.bin")));
+        assert!(d.test_error);
+    }
+
+    #[test]
+    fn test_parse_rejects_unknown_flag_and_missing_value() {
+        assert!(Args::parse_from(&os(&["--bogus"])).is_err());
+        assert!(Args::parse_from(&os(&["--to"])).is_err());
+        assert!(Args::parse_from(&os(&["-O"])).is_err());
+    }
+
+    #[test]
+    fn test_process_streamed_line_break_across_chunk_boundary() {
+        // A CRLF pair split by the input chunk boundary must still collapse to one
+        // replacement, and a trailing CR at EOF must be converted.
+        let dir = tempdir().unwrap();
+        let input_path = dir.path().join("input.txt");
+        let output_path = dir.path().join("output.txt");
+        // Pad so a "\r" lands exactly at the end of the first INPUT_BUF chunk.
+        let filler = "x".repeat(INPUT_BUF - 1);
+        let data = format!("{filler}\r\ny\r\nz\r");
+        fs::write(&input_path, data.as_bytes()).unwrap();
+
+        let mut cfg = config(Some(UTF_8), UTF_8);
+        cfg.output_path = Some(output_path.clone());
+        cfg.files = vec![input_path];
+        cfg.line_break = Some(LineBreak::LF);
+
+        process(&cfg).unwrap();
+        assert_eq!(fs::read(&output_path).unwrap(), format!("{filler}\ny\nz\n").into_bytes());
+    }
+
+    #[test]
+    fn test_process_streamed_multichunk_sjis_to_utf8() {
+        let dir = tempdir().unwrap();
+        let input_path = dir.path().join("input.txt");
+        let output_path = dir.path().join("output.txt");
+        // Several megabytes: forces many chunks and mid-character chunk splits.
+        let text = "こんにちは世界、これはテストです。".repeat(120_000);
+        fs::write(&input_path, SHIFT_JIS.encode(&text).0.as_ref()).unwrap();
+
+        let mut cfg = config(None, UTF_8);
+        cfg.output_path = Some(output_path.clone());
+        cfg.files = vec![input_path];
+
+        process(&cfg).unwrap();
+        assert_eq!(fs::read(&output_path).unwrap(), text.as_bytes());
     }
 }
