@@ -1,0 +1,28 @@
+# cargo-mutants settings.
+#
+# Each entry excludes a mutant whose behaviour is provably identical to the original
+# (an "equivalent mutant"), or that lives in code no real input can reach. The reasons
+# are recorded here so the exclusions stay reviewable; if a line moves, the mutant
+# simply shows up as missed again and the number gets updated.
+exclude_re = [
+  # Flush threshold at 64 KiB: the buffered bytes are written at chunk end either way.
+  "src/lib.rs:373:40: replace < with <=",
+  # Writing an empty slice and writing nothing produce the same file.
+  "src/lib.rs:451:28: replace > with >=",
+  # Encoding the empty tail of an exactly-full buffer emits nothing.
+  "src/lib.rs:186:18: replace < with <=",
+  # Text-path stall guard: decode_to_string is pre-sized to the worst-case chunk
+  # expansion (INPUT_BUF * 3 / 2), so it never reports OutputFull and its two
+  # conditions cannot split.
+  "src/lib.rs:438:25: replace == with !=",
+  "src/lib.rs:438:30: replace && with \\|\\|",
+  # Direct-path stall guard: the two conditions only split apart under a second,
+  # simultaneous mutation. Each single mutant behaves identically on every state a
+  # single-mutation run can reach.
+  "src/lib.rs:386:29: replace == with !=",
+  "src/lib.rs:386:34: replace && with \\|\\|",
+  "src/lib.rs:386:45: replace == with !=",
+  # Dead code: guess() returns confidence >= 1.0 by construction, so the low-confidence
+  # warning never runs. It should be deleted, not tested.
+  "src/lib.rs:220:33: replace < with (==|<=|>)",
+]

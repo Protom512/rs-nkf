@@ -18,7 +18,7 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 
 /// Capacity of the output buffer. stdout is a line writer by default, which would
 /// flush on every newline of a converted file.
-const OUTPUT_BUF: usize = 128 * 1024;
+const OUTPUT_BUF: usize = 131_072; // 128 KiB
 
 /// A modern, safe, and fast nkf implementation in Rust.
 #[derive(Debug)]
@@ -194,7 +194,7 @@ fn encode_skipping(to: &'static encoding_rs::Encoding, text: &str) -> Vec<u8> {
 const HEAD_SIZE: usize = 2048;
 /// Input chunk size. Peak memory is one input chunk plus its decoded text, not the
 /// whole file.
-const INPUT_BUF: usize = 256 * 1024;
+const INPUT_BUF: usize = 262_144; // 256 KiB
 
 /// Reads up to `HEAD_SIZE` bytes of `reader` (nkf's guess window).
 fn read_head(reader: &mut dyn Read) -> io::Result<Vec<u8>> {
@@ -279,7 +279,7 @@ fn spawn_chunk_reader(mut reader: Box<dyn Read + Send>) -> ChunkReader {
     free_tx.send(vec![0u8; INPUT_BUF]).ok();
     free_tx.send(vec![0u8; INPUT_BUF]).ok();
     // Small stack: the thread only loops on read().
-    let _ = std::thread::Builder::new().stack_size(64 * 1024).spawn(move || {
+    let _ = std::thread::Builder::new().stack_size(65_536).spawn(move || { // 64 KiB
         loop {
             let mut data = match free_rx.recv() {
                 Ok(buf) => buf,
@@ -376,10 +376,18 @@ fn convert_streamed(
                 }
                 let (res, read, written, errs) =
                     decoder.decode_to_utf8(&src[pos..], &mut out[out_len..], last);
-                pos += read;
+                pos = pos.saturating_add(read);
                 out_len += written;
                 had_errors |= errs;
                 if res == encoding_rs::CoderResult::OutputFull {
+                    // The 8-byte reserve above guarantees the decoder consumes input
+                    // whenever output room exists. Consuming nothing with no room left
+                    // would spin forever, so fail instead of looping.
+                    if read == 0 && written == 0 {
+                        return Err(NkfError::Generic(
+                            "decoder made no progress with output space exhausted".to_string(),
+                        ));
+                    }
                     continue;
                 }
                 break;
@@ -387,7 +395,7 @@ fn convert_streamed(
 
             text.clear();
             let (res, read, errs) = decoder.decode_to_string(&src[pos..], &mut text, last);
-            pos += read;
+            pos = pos.saturating_add(read);
             had_errors |= errs;
 
             if !text.is_empty() {
@@ -529,8 +537,9 @@ pub fn process(config: &Config) -> Result<(), NkfError> {
 mod tests {
     use super::*;
     use crate::config::LineBreak;
-    use encoding_rs::{SHIFT_JIS, UTF_8};
+    use encoding_rs::{ISO_2022_JP, SHIFT_JIS, UTF_16BE, UTF_16LE, UTF_8};
     use std::fs;
+    use std::sync::{Arc, Mutex, OnceLock};
     use tempfile::tempdir;
 
     fn config(from: Option<&'static encoding_rs::Encoding>, to: &'static encoding_rs::Encoding) -> Config {
@@ -635,29 +644,48 @@ mod tests {
 
     #[test]
     fn test_parse_flags_both_value_forms() {
-        let a = Args::parse_from(&os(&["--to=utf8", "--from", "sjis", "--line-break=lf", "-g"])).unwrap();
+        let a = Args::parse_from(os(&["--to=utf8", "--from", "sjis", "--line-break=lf", "-g"])).unwrap();
         assert_eq!(a.to_encoding.as_deref(), Some("utf8"));
         assert_eq!(a.from_encoding.as_deref(), Some("sjis"));
         assert_eq!(a.line_break.as_deref(), Some("lf"));
         assert!(a.guess);
 
-        let b = Args::parse_from(&os(&["-Oout.bin", "in.txt"])).unwrap();
+        let b = Args::parse_from(os(&["-Oout.bin", "in.txt"])).unwrap();
         assert_eq!(b.output_path, Some(PathBuf::from("out.bin")));
         assert_eq!(b.files, vec![PathBuf::from("in.txt")]);
 
-        let c = Args::parse_from(&os(&["-O", "out.bin", "in.txt"])).unwrap();
+        let c = Args::parse_from(os(&["-O", "out.bin", "in.txt"])).unwrap();
         assert_eq!(c.output_path, Some(PathBuf::from("out.bin")));
 
-        let d = Args::parse_from(&os(&["--output=out.bin", "--test-error"])).unwrap();
+        let d = Args::parse_from(os(&["--output=out.bin", "--test-error"])).unwrap();
         assert_eq!(d.output_path, Some(PathBuf::from("out.bin")));
         assert!(d.test_error);
     }
 
     #[test]
+    fn test_parse_flags_space_separated_values_are_accepted() {
+        // Each space-separated flag must actually store its value. Asserting only
+        // "no error" would not notice a deleted match arm, because the flag then
+        // falls through to the unknown-option error, which is also an `Err`.
+        let a = Args::parse_from(os(&[
+            "--to",
+            "utf8",
+            "--line-break",
+            "lf",
+            "--output",
+            "out.bin",
+        ]))
+        .unwrap();
+        assert_eq!(a.to_encoding.as_deref(), Some("utf8"));
+        assert_eq!(a.line_break.as_deref(), Some("lf"));
+        assert_eq!(a.output_path, Some(PathBuf::from("out.bin")));
+    }
+
+    #[test]
     fn test_parse_rejects_unknown_flag_and_missing_value() {
-        assert!(Args::parse_from(&os(&["--bogus"])).is_err());
-        assert!(Args::parse_from(&os(&["--to"])).is_err());
-        assert!(Args::parse_from(&os(&["-O"])).is_err());
+        assert!(Args::parse_from(os(&["--bogus"])).is_err());
+        assert!(Args::parse_from(os(&["--to"])).is_err());
+        assert!(Args::parse_from(os(&["-O"])).is_err());
     }
 
     #[test]
@@ -696,5 +724,252 @@ mod tests {
 
         process(&cfg).unwrap();
         assert_eq!(fs::read(&output_path).unwrap(), text.as_bytes());
+    }
+
+    #[test]
+    fn test_read_head_stops_at_head_size() {
+        assert_eq!(read_head(&mut io::Cursor::new(b"abc")).unwrap(), b"abc");
+
+        let long = vec![0x82u8; HEAD_SIZE + 500];
+        let head = read_head(&mut RefusesEmptyRead {
+            inner: io::Cursor::new(long),
+        })
+        .unwrap();
+        assert_eq!(head.len(), HEAD_SIZE);
+        assert!(head.iter().all(|b| *b == 0x82));
+    }
+
+    #[test]
+    fn test_process_test_error_flag_returns_error() {
+        let mut cfg = config(None, UTF_8);
+        cfg.test_error = true;
+        assert!(process(&cfg).is_err());
+    }
+
+    /// Reports `Interrupted` a few times, then behaves like a normal reader.
+    struct InterruptedThen {
+        data: Vec<u8>,
+        interrupted_left: usize,
+        pos: usize,
+    }
+
+    impl Read for InterruptedThen {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.interrupted_left > 0 {
+                self.interrupted_left -= 1;
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "try again"));
+            }
+            if self.pos >= self.data.len() {
+                return Ok(0);
+            }
+            let n = buf.len().min(self.data.len() - self.pos);
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn test_convert_streamed_retries_interrupted_reads() {
+        let mut sink = Vec::new();
+        let cfg = config(Some(SHIFT_JIS), UTF_8);
+        let sjis = SHIFT_JIS.encode("こんにちは").0.into_owned();
+        let reader = InterruptedThen {
+            data: sjis,
+            interrupted_left: 3,
+            pos: 0,
+        };
+        convert_streamed(Box::new(reader), &mut sink, &cfg).unwrap();
+        assert_eq!(sink, "こんにちは".as_bytes());
+    }
+
+    #[test]
+    fn test_convert_to_jis_uses_one_escape_state_across_chunks() {
+        // 300 KB of Shift_JIS spans two input chunks. The ISO-2022-JP encoder is
+        // stateful across calls, so the whole input must be encoded at once:
+        // per-chunk encoding would emit an extra shift-in/shift-out pair.
+        let text = "あ".repeat(150_000);
+        let mut sink = Vec::new();
+        let cfg = config(Some(SHIFT_JIS), ISO_2022_JP);
+        let sjis = SHIFT_JIS.encode(&text).0.into_owned();
+        convert_streamed(Box::new(io::Cursor::new(sjis)), &mut sink, &cfg).unwrap();
+        assert_eq!(sink, ISO_2022_JP.encode(&text).0.as_ref());
+        assert_eq!(sink.iter().filter(|b| **b == 0x1B).count(), 2); // one \x1b$B and one \x1b(B
+    }
+
+    #[test]
+    fn test_convert_to_utf16_emits_one_bom_across_chunks() {
+        let text = "あ".repeat(150_000);
+        let sjis = SHIFT_JIS.encode(&text).0.into_owned();
+        for enc in [UTF_16LE, UTF_16BE] {
+            let mut sink = Vec::new();
+            let cfg = config(Some(SHIFT_JIS), enc);
+            convert_streamed(Box::new(io::Cursor::new(sjis.clone())), &mut sink, &cfg).unwrap();
+            assert_eq!(sink, enc.encode(&text).0.as_ref(), "{}", enc.name());
+        }
+    }
+
+    #[test]
+    fn test_convert_to_utf16_with_line_break() {
+        // The buffered path also handles the line-ending rewrite for UTF-16 targets.
+        let mut sink = Vec::new();
+        let mut cfg = config(Some(SHIFT_JIS), UTF_16BE);
+        cfg.line_break = Some(LineBreak::LF);
+        let crlf = "あ\r\nあ\r\n";
+        let sjis = SHIFT_JIS.encode(crlf).0.into_owned();
+        convert_streamed(Box::new(io::Cursor::new(sjis)), &mut sink, &cfg).unwrap();
+        assert_eq!(sink, UTF_16BE.encode("あ\nあ\n").0.as_ref());
+    }
+
+    /// Records warn-level messages into a shared Vec, so tests can assert on them.
+    struct RecordingLogger {
+        lines: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl log::Log for RecordingLogger {
+        fn enabled(&self, metadata: &log::Metadata) -> bool {
+            metadata.level() <= log::Level::Warn
+        }
+        fn log(&self, record: &log::Record) {
+            if self.enabled(record.metadata()) {
+                self.lines.lock().unwrap().push(record.args().to_string());
+            }
+        }
+        fn flush(&self) {}
+    }
+
+    /// Installs a process-global logger that records warn-level messages, so tests
+    /// can assert on them. nextest runs each test in its own process; under plain
+    /// `cargo test` the logger is shared, which only this test reads.
+    fn warn_log() -> Arc<Mutex<Vec<String>>> {
+        static WARN_LOG: OnceLock<Arc<Mutex<Vec<String>>>> = OnceLock::new();
+        WARN_LOG
+            .get_or_init(|| {
+                let lines = Arc::new(Mutex::new(Vec::new()));
+                let _ = log::set_boxed_logger(Box::new(RecordingLogger {
+                    lines: Arc::clone(&lines),
+                }));
+                log::set_max_level(log::LevelFilter::Warn);
+                lines
+            })
+            .clone()
+    }
+
+    #[test]
+    fn test_decode_error_warning_survives_clean_decode_calls() {
+        // had_errors must survive across decode calls: an invalid byte in one call
+        // and clean input in the next still warns at the end. `&=` would reset the
+        // flag on the first clean call and drop the warning.
+        let logs = warn_log();
+        let mut data = SHIFT_JIS.encode("こんにちは").0.into_owned();
+        data[1] = 0xFF; // invalid trail byte in Shift_JIS: decodes to U+FFFD with errors
+        data.extend_from_slice(&vec![b'a'; INPUT_BUF]); // spans two chunks, second is clean
+
+        for to in [UTF_8, SHIFT_JIS] {
+            let cfg = config(Some(SHIFT_JIS), to);
+            let mut sink = Vec::new();
+            logs.lock().unwrap().clear();
+            convert_streamed(Box::new(io::Cursor::new(data.clone())), &mut sink, &cfg).unwrap();
+            assert!(
+                logs
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|l| l.contains("encountered errors")),
+                "{}: no decode-error warning logged",
+                to.name()
+            );
+        }
+    }
+
+    /// Counts the writes a conversion issues, so tests can tell the streaming path
+    /// (one write per chunk) from the whole-input path (one write in total).
+    struct CountingSink {
+        write_sizes: Vec<usize>,
+        data: Vec<u8>,
+    }
+
+    impl Write for CountingSink {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.write_sizes.push(buf.len());
+            self.data.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn test_utf16_multi_chunk_input_converts_through_whole_input_path() {
+        // UTF-16 targets take the whole-input path even for multi-chunk input, the
+        // same route the stateful ISO-2022-JP target uses. Per-chunk encoding must
+        // not be reachable for them, which here means exactly one write of the
+        // complete output.
+        let text = "あ".repeat(150_000); // 300 KB of Shift_JIS: more than one chunk
+        let sjis = SHIFT_JIS.encode(&text).0.into_owned();
+        for enc in [UTF_16LE, UTF_16BE] {
+            let mut sink = CountingSink {
+                write_sizes: Vec::new(),
+                data: Vec::new(),
+            };
+            let cfg = config(Some(SHIFT_JIS), enc);
+            convert_streamed(Box::new(io::Cursor::new(sjis.clone())), &mut sink, &cfg).unwrap();
+            assert_eq!(
+                sink.write_sizes,
+                vec![enc.encode(&text).0.len()],
+                "{}: output was not written in one whole-input write",
+                enc.name()
+            );
+            assert_eq!(sink.data, enc.encode(&text).0.as_ref(), "{}", enc.name());
+        }
+    }
+
+    /// Panics when a caller hands Read a zero-length buffer: read_head must stop
+    /// at HEAD_SIZE instead of asking a reader to fill no space.
+    struct RefusesEmptyRead<R> {
+        inner: R,
+    }
+
+    impl<R: Read> Read for RefusesEmptyRead<R> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            assert!(!buf.is_empty(), "read issued with a zero-length buffer");
+            self.inner.read(buf)
+        }
+    }
+
+    /// Returns one permanent error, then panics if called again: a permanent read
+    /// error must surface immediately, never be retried.
+    struct OnePermanentError {
+        errored: bool,
+    }
+
+    impl Read for OnePermanentError {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            if self.errored {
+                panic!("read retried after a permanent error");
+            }
+            self.errored = true;
+            Err(io::Error::new(io::ErrorKind::UnexpectedEof, "permanent failure"))
+        }
+    }
+
+    #[test]
+    fn test_permanent_read_error_surfaces_without_retry() {
+        // Retrying every error instead of only Interrupted spins here: the panicking
+        // second read kills the reader thread, so the surfaced error kind changes
+        // from the reader's own to BrokenPipe and this assertion fails.
+        let mut sink = Vec::new();
+        let cfg = config(Some(SHIFT_JIS), UTF_8);
+        let err = convert_streamed(
+            Box::new(OnePermanentError { errored: false }),
+            &mut sink,
+            &cfg,
+        )
+        .expect_err("permanent read error must propagate");
+        let NkfError::Io(err) = err else {
+            panic!("expected the reader's io error, got {err:?}");
+        };
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
     }
 }
